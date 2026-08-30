@@ -1,0 +1,29 @@
+.agent-session {
+  & .session {
+    & .message {
+      & .reasoning-content {
+        font-size: var(--text-sm);
+        color: var(--color-text-secondary);
+        white-space: pre-wrap;
+      }
+      & .content {
+        white-space: pre-wrap;
+      }
+    }
+  }
+  & .shadow {
+    padding: 0;
+    & span {
+      white-space: pre-wrap;
+    }
+    & .type-think {
+      color: var(--color-accent-cyan);
+    }
+    & .type-content {
+      color: var(--color-text);
+    }
+    & .type-tool {
+      color: var(--color-accent-green);
+    }
+  }
+}

@@ -1,0 +1,104 @@
+:root {
+  /* 主色调 - 深蓝紫科技风 */
+  --color-primary: #6366f1;
+  --color-primary-dark: #4f46e5;
+  --color-primary-light: #818cf8;
+  --color-primary-50: #eef2ff;
+  --color-primary-100: #e0e7ff;
+  
+  /* 中性色 - 深色主题 */
+  --color-bg: #0f172a;
+  --color-bg-elevated: #1e293b;
+  --color-bg-overlay: rgba(15, 23, 42, 0.9);
+  --color-surface: #334155;
+  --color-surface-hover: #475569;
+  
+  /* 文字颜色 */
+  --color-text: #f1f5f9;
+  --color-text-secondary: #94a3b8;
+  --color-text-muted: #64748b;
+  --color-text-inverse: #0f172a;
+  
+  /* 强调色 */
+  --color-accent-cyan: #06b6d4;
+  --color-accent-pink: #ec4899;
+  --color-accent-amber: #f59e0b;
+  --color-accent-green: #10b981;
+  --color-accent-red: #ef4444;
+  
+  /* 边框 */
+  --color-border: #334155;
+  --color-border-light: #475569;
+  --color-border-focus: var(--color-primary);
+  
+  /* 字体系统 - 使用系统字体栈保证性能 */
+  --font-display: 'JetBrains Mono', 'Fira Code', 'SF Mono', monospace;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace;
+  
+  /* 字体大小 - 使用黄金比例 */
+  --text-xs: 0.75rem;    /* 12px */
+  --text-sm: 0.875rem;   /* 14px */
+  --text-base: 1rem;     /* 16px */
+  --text-lg: 1.125rem;   /* 18px */
+  --text-xl: 1.25rem;    /* 20px */
+  --text-2xl: 1.5rem;    /* 24px */
+  --text-3xl: 1.875rem;  /* 30px */
+  --text-4xl: 2.25rem;   /* 36px */
+  
+  /* 行高 */
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.625;
+  
+  /* 间距 - 最大10px */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 10px;
+  --space-8: 10px;
+  --space-10: 10px;
+  --space-12: 10px;
+  --space-16: 10px;
+  
+  /* 圆角 - 最大2px */
+  --radius-sm: 1px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 4px;
+  --radius-full: 9999px;
+  
+  /* 阴影 - 发光效果 */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -1px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -2px rgba(0, 0, 0, 0.2);
+  --shadow-glow: 0 0 20px rgba(99, 102, 241, 0.3);
+  --shadow-glow-cyan: 0 0 20px rgba(6, 182, 212, 0.3);
+  --shadow-glow-pink: 0 0 20px rgba(236, 72, 153, 0.3);
+  
+  /* 过渡 */
+  --transition-fast: 150ms ease;
+  --transition-base: 250ms ease;
+  --transition-slow: 350ms ease;
+  
+  /* 布局 */
+  --content-max-width: 900px;
+  --sidebar-width: 280px;
+}
+
+/* 浅色主题覆盖 */
+[data-theme="light"] {
+  --color-bg: #ffffff;
+  --color-bg-elevated: #f8fafc;
+  --color-bg-overlay: rgba(255, 255, 255, 0.95);
+  --color-surface: #e2e8f0;
+  --color-surface-hover: #cbd5e1;
+  --color-text: #1e293b;
+  --color-text-secondary: #64748b;
+  --color-text-muted: #94a3b8;
+  --color-text-inverse: #ffffff;
+  --color-border: #e2e8f0;
+  --color-border-light: #cbd5e1;
+}

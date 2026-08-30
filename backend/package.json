@@ -1,0 +1,28 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "cross-env NODE_ENV=development node --env-file=.env --enable-source-maps --watch --import tsx --watch-path=./src --watch-kill-signal=SIGINT src/index.ts",
+    "dev-run": "cross-env NODE_ENV=development tsx --env-file=.env src/index.ts",
+    "build": "tsc",
+    "start": "cross-env NODE_ENV=production node --env-file=.env dist/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@10.33.0",
+  "dependencies": {
+    "@types/express": "^5.0.6",
+    "@types/express-ws": "^3.0.6",
+    "@types/node": "^26.4.0",
+    "@types/ws": "^8.18.1",
+    "cross-env": "^10.1.0",
+    "express": "^5.2.1",
+    "express-ws": "^5.0.2",
+    "openai": "^7.8.0",
+    "tsx": "^4.23.12",
+    "ws": "^8.21.3"
+  }
+}
