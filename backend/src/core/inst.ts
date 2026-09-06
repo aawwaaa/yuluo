@@ -2,11 +2,13 @@ import { AgentSession, AgentSessionBasePersist } from "./agent";
 import { ServerApp } from "./app";
 import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
+import { EventBus } from "./event";
+import { InstanceModule } from "./module";
 import { simpleTool } from "./tool";
 import { UserMessageTriggerDispatch } from "./trigger";
 
 type InstPersist = {
-  
+  modules: [string, string][]
 }
 
 export class Instance {
@@ -14,14 +16,22 @@ export class Instance {
   client: ClientBus
 
   id: string
-  data: DataFileHandle<InstPersist>
+  data: DataHandle
+  instData: DataFileHandle<InstPersist>
 
   state: "idle" | "run" = "idle"
+  event = new EventBus<{
+
+  }>()
+
+  modules: Map<string, InstanceModule> = new Map()
+  unsolvedModules: [string, string][] = []
 
   constructor(protected manager: InstanceManager, id: string) {
     this.id = id
     this.client = manager.client.child(id)
-    this.data = manager.data.file(id)
+    this.data = manager.data.child(id)
+    this.instData = this.data.file("_inst")
 
     this.client.handle("message", (msg) => {
       this.agent.dispatch(new UserMessageTriggerDispatch(msg))
@@ -42,14 +52,30 @@ export class Instance {
   }
 
   load() {
-    const _data = this.data.load({})
+    const data = this.instData.load({
+      modules: []
+    })
     this.agent = this.manager.app.agent.load(this.id) as InstanceAgentSession
     this.agentReady()
+    for (const [type, id] of data.modules) {
+      const t = InstanceModule.registry.get(type)
+      if (!t) {
+        this.unsolvedModules.push([type, id])
+        continue
+      }
+      const m = new t(this, id)
+      this.modules.set(id, m)
+      m.load()
+    }
     this.sync()
+    return data
   }
   save() {
     this.manager.app.agent.save(this.agent)
-    this.data.save({})
+    for (const m of this.modules.values()) m.save()
+    this.instData.save({
+      modules: [...this.modules.entries()].map(([k, v]) => [k, v.type()] as [string, string]).concat(this.unsolvedModules)
+    })
   }
 
   agentReady() {
@@ -106,6 +132,11 @@ export class InstanceManager {
 
   sayTool!: string
 
+  event = new EventBus<{
+    instCreate: [Instance],
+    inst: [Instance]
+  }>()
+
   constructor(app: ServerApp) {
     this.app = app
     this.data = app.data.child("inst")
@@ -121,6 +152,8 @@ export class InstanceManager {
     const inst = new Instance(this, id)
     this.insts.set(id, inst)
     inst.init()
+    this.event.emit("instCreate", inst)
+    this.event.emit("inst", inst)
     setTimeout(() => this.sync())
     return inst
   }
@@ -141,6 +174,7 @@ export class InstanceManager {
       const inst = new Instance(this, id)
       this.insts.set(id, inst)
       inst.load()
+      this.event.emit("inst", inst)
     }
     this.sync(true)
   }

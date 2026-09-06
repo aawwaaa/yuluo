@@ -2,6 +2,7 @@ import { ServerApp } from "./app";
 import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
+import { AgentSessionModule } from "./module";
 import { FinishReason, ProviderProps, ServiceProvier, StreamToken } from "./provider";
 import { transcript } from "./transcript";
 import { TriggerDispatch } from "./trigger";
@@ -89,13 +90,17 @@ export type AgentSessionBasePersist = {
   state: AgentState,
   props: ProviderProps,
   tools: string[],
-  unfinishedDispatches: [content: string, next: boolean][]
+  unfinishedDispatches: [content: string, next: boolean][],
+
+  modules: [string, string, any][]
 }
 
 export type AgentSessionBaseEvent = {
   state: [state: string],
   token: [token: StreamToken],
-  dispatch: [source: TriggerDispatch, res: { content: string, prevent: boolean }]
+  dispatch: [source: TriggerDispatch, res: { content: string, prevent: boolean }],
+
+  remove: []
 }
 
 export type AgentState = "idle" | "run" | "tool_call"
@@ -128,6 +133,9 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
 
   unfinishedDispatches: [content: string, next: boolean][] = []
 
+  modules: Map<string, AgentSessionModule<any>> = new Map()
+  unsolvedModules: [string, string, any][] = []
+
   abort: AbortController | null = null
 
   type() { return "default" }
@@ -139,7 +147,9 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       state: this.state,
       props: this.props,
       tools: this.tools,
-      unfinishedDispatches: this.unfinishedDispatches
+      unfinishedDispatches: this.unfinishedDispatches,
+
+      modules: [...this.modules.entries()].map(([id, m]) => [m.type(), id, m.save()]).concat(this.unsolvedModules)
     } as D
   }
   load(data: D) {
@@ -149,6 +159,16 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.props = data.props
     this.tools = data.tools
     this.unfinishedDispatches = data.unfinishedDispatches
+    for (const [type, id, d] of data.modules) {
+      const t = AgentSessionModule.registry.get(type)
+      if (!t) {
+        this.unsolvedModules.push([type, id, d])
+        continue
+      }
+      const m = new t(this, id)
+      this.modules.set(id, m)
+      m.load(d)
+    }
     this.sync()
   }
 
@@ -159,6 +179,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   }
   remove() {
     this.abort?.abort()
+    this.event.emit("remove")
     this.client.remove()
   }
 
@@ -279,7 +300,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     return inst
   }
 
-  handleToolCall() {
+  private handleToolCall() {
     const last = this.context.findLast(a => a.data.role == "assistant")
     if (!last) return
     const { tool_calls } = last.data
@@ -335,7 +356,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
 
   private checkAllToolCallsFinished() {
     const last = this.context.findLast(a => a.data.role == "assistant")
-    if (!last) return
+    if (!last) return true
     const { tool_calls } = last.data
     if (!tool_calls || tool_calls.length == 0) return true
     const meta = last.meta as any

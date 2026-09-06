@@ -1,5 +1,6 @@
 data
 .env
 archive
+transcript
 
 node_modules

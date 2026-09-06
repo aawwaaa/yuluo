@@ -25,6 +25,19 @@ export class DataHandle {
       }
     }
   }
+
+  raw(name: string): DataFileHandle<string> {
+    const sub = join(this.basePath, name)
+    return {
+      load: (def: string) => {
+        if (!existsSync(sub)) return def
+        return readFileSync(sub).toString()
+      },
+      save: (data) => {
+        writeFileSync(sub, data)
+      }
+    }
+  }
 }
 
 export type DataFileHandle<T> = {
