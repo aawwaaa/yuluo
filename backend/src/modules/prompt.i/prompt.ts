@@ -7,11 +7,13 @@ import { InstanceModule } from "../../core/module"
 import { loadPrompt } from "../../core/prompt"
 import { Tool } from "../../core/tool"
 import { datetimeid } from "../../core/util"
+import { ASMContext, CTX } from "../context.as/context"
 
 export type PromptData = {
   value: string,
   template?: string,
-  alter?: string
+  alter?: string,
+  [key: string]: any
 }
 
 export class IMPrompt extends InstanceModule {
@@ -90,6 +92,18 @@ export class IMPrompt extends InstanceModule {
 
   type(): string {
     return "prompt"
+  }
+
+  inject(): this {
+    super.inject()
+    const ctx = this.inst.agent.primary(ASMContext)
+    if (ctx) {
+      ctx.add(() => [{
+        role: "system",
+        content: "<prompt.i>Possible prompts: " + [...this.prompts.keys()].map(a => "`" + a + "`").join(", ") + "</prompt.i>"
+      }], CTX.context)
+    }
+    return this
   }
 
   static toolInfluence: string

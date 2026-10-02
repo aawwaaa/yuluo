@@ -238,8 +238,7 @@ export class InstanceManager {
         type: "object",
         properties: {
           "words": {
-            type: "string",
-            maxLength: 64
+            type: "string"
           }
         }
       }

@@ -34,6 +34,12 @@ export class ASMContext extends AgentSessionModule<{}> {
     return this
   }
 
+  off(i: ContextInjector) {
+    const index = this.registry.findIndex(a => a[1] == i)
+    if (index == -1) return
+    this.registry.splice(index, 1)
+  }
+
   detach(): void {
     this._offs.forEach(f => f())
     super.detach()
@@ -47,7 +53,17 @@ export class ASMContext extends AgentSessionModule<{}> {
     return "context"
   }
 
-  static register(app: ServerApp) {
+  static register(_app: ServerApp) {
     AgentSessionModule.registry.set("context", ASMContext)
   }
+}
+
+export const CTX = {
+  system_base: 0,
+
+  immutable: 1000, // memory
+
+  mutable: 2000, // soul, memory, ...
+  
+  context: 3000 // tool, abilities, ...
 }

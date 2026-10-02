@@ -6,8 +6,8 @@ export class AgentSessionModule<Data> {
 
   constructor(protected session: AgentSession, public id: string) {
   }
-  type() { return "default" }
-
+  type(): string { throw new Error("You forgot to override this!") }
+  
   init(..._args: any[]) {
     this.session.modules.set(this.id, this)
     return this
@@ -32,7 +32,7 @@ export class InstanceModule {
 
   constructor(protected inst: Instance, public id: string) {
   }
-  type() { return "default" }
+  type(): string { throw new Error("You forgot to override this!") }
 
   init(..._args: any[]) {
     this.inst.modules.set(this.id, this)
