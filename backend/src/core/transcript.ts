@@ -1,5 +1,5 @@
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { AgentSession } from "./agent";
 
 const TRANSCRIPT_DIR = join(__dirname, "../../transcript/")
@@ -63,6 +63,7 @@ export function transcript(session: AgentSession, message: any) {
   const path = join(TRANSCRIPT_DIR, id + ".md")
 
   if (!existsSync(path)) {
+    mkdirSync(dirname(path), {recursive: true})
     writeFileSync(path, templateInit(id, session))
   }
 

@@ -5,6 +5,11 @@ import express from "express"
 import expressWs from "express-ws"
 import { simpleTool } from "./core/tool"
 import { loadPrompt } from "./core/prompt"
+import { datetimeid } from "./core/util"
+import { Instance } from "./core/inst"
+import { ASMContext } from "./modules/context.as/context"
+import { IMPrompt } from "./modules/prompt.i/prompt"
+import { start } from "node:repl"
 
 const BASE_DIR = join(__dirname, "../data")
 
@@ -16,12 +21,15 @@ const deepseek = app.provider.register("deepseek", new OpenAIProvider({
   baseURL: "https://api.deepseek.com",
   apiKey: process.env.DEEPSEEK_API_KEY
 }, {
-  model: "deepseek-v4-flash",
+  model: "deepseek-flash",
   tempeature: 0.8,
   thinking: { type: "enabled" },
   reasoning_effort: "high",
-  max_tokens: 1024
+  max_tokens: 2048
 }))
+
+ASMContext.register(app)
+IMPrompt.register(app)
 
 const testTool = app.tool.register(simpleTool<{
   test: string
@@ -60,6 +68,34 @@ const testTool = app.tool.register(simpleTool<{
 //   return ""
 // }))
 
+function instConf(inst: Instance) {
+  const id = inst.id
+  inst.agent.moduleDef({
+    "ctx": (a) => new ASMContext(a, "ctx").init()
+  })
+  inst.moduleDef({
+    "prompt": (i) => new IMPrompt(i, "prompt").init()
+  })
+  const prompt = inst.primary(IMPrompt)
+    .default("a", {
+      value: "这只是测试数据而已"
+    })
+
+  inst.agent.primary(ASMContext)
+    .add(() => [{
+      role: "system",
+      content: loadPrompt("inst/linghe/system_base")
+    }], 0)
+    .add(() => [{
+      role: "assistant",
+      content: loadPrompt("inst/linghe/soul")
+    }], 100)
+    .add(() => [{
+      role: "system",
+      content: "<prompt.i Available prompts: " + [...prompt.prompts.keys()].map(a => "`" + a + "`").join(", ") + "</prompt.i>"
+    }], 200)
+}
+
 async function main() {
   app.loadModule()
 
@@ -85,13 +121,20 @@ async function main() {
 
   const inst = app.inst.loadOrCreate("linghe", (inst) => {
     inst.agent.init(deepseek)
-    inst.agent.appendMessage({
-      role: "system",
-      content: loadPrompt("agent/linghe/system_base")
-    })
 
     inst.agent.props.tempeature = 1.2
+  })!
+  instConf(inst)
+
+  app.inst.sync()
+
+  const repl = start({
+    prompt: "yuluo> "
+  })
+  Object.assign(repl.context, {
+    app, inst, IMPrompt, ASMContext, loadPrompt
   })
 }
 
 main()
+console.log(datetimeid())

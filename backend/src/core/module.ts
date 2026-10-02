@@ -5,33 +5,50 @@ export class AgentSessionModule<Data> {
   static registry: Map<string, new (session: AgentSession, id: string) => AgentSessionModule<any>> = new Map()
 
   constructor(protected session: AgentSession, public id: string) {
-    this.attach()
   }
   type() { return "default" }
 
-  attach() {}
-
   init(..._args: any[]) {
     this.session.modules.set(this.id, this)
+    return this
+  }
+
+  detach() {}
+  remove() {
+    this.detach()
+    this.session.modules.delete(this.id)
   }
 
   load(_data: Data) {}
   save(): Data { return {} as Data }
+
+  inject() {
+    return this
+  }
 }
 
 export class InstanceModule {
   static registry: Map<string, new (inst: Instance, id: string) => InstanceModule> = new Map()
 
   constructor(protected inst: Instance, public id: string) {
-    this.attach()
   }
   type() { return "default" }
 
-  attach() {}
   init(..._args: any[]) {
+    this.inst.modules.set(this.id, this)
+    return this
+  }
 
+  detach() {}
+  remove() {
+    this.detach()
+    this.inst.modules.delete(this.id)
   }
 
   load() {}
   save() {}
+  
+  inject() {
+    return this
+  }
 }

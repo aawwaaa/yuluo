@@ -99,8 +99,12 @@ export type AgentSessionBaseEvent = {
   state: [state: string],
   token: [token: StreamToken],
   dispatch: [source: TriggerDispatch, res: { content: string, prevent: boolean }],
+  appendMessage: [message: Message<any>]
 
-  remove: []
+  remove: [],
+
+  resetPre: [],
+  reset: []
 }
 
 export type AgentState = "idle" | "run" | "tool_call"
@@ -117,8 +121,15 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.client.handle("debug.resume", async () => {
       await this.resume()
     })
+    this.client.handle("debug.reset", async () => {
+      await this.reset()
+    })
     this.client.handle("debug.appendMessage", async (msg) => {
       this.appendMessage(msg)
+    })
+
+    this.event.on("reset", () => {
+      this.handleReset()
     })
   }
   client: ClientBus
@@ -129,6 +140,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   provider!: ServiceProvier
   props!: ProviderProps
   tools: string[] = []
+  toolChoices: ProviderProps["tool_choice"] = "auto"
   state: AgentState = "idle"
 
   unfinishedDispatches: [content: string, next: boolean][] = []
@@ -137,6 +149,8 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   unsolvedModules: [string, string, any][] = []
 
   abort: AbortController | null = null
+  _fin: Promise<void> = Promise.resolve()
+  _finRes: () => void = () => {}
 
   type() { return "default" }
 
@@ -169,6 +183,9 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       this.modules.set(id, m)
       m.load(d)
     }
+    for (const m of this.modules.values()) {
+      m.inject()
+    }
     this.sync()
   }
 
@@ -178,9 +195,24 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.sync()
   }
   remove() {
+    for (const m of this.modules.values()) {
+      m.remove()
+    }
     this.abort?.abort()
     this.event.emit("remove")
     this.client.remove()
+  }
+
+  async reset() {
+    await this.event.emit("resetPre")
+    await this.event.emit("reset")
+    this.triggerSave()
+  }
+  handleReset() {
+    this.tools = []
+    this.context = []
+    this.unfinishedDispatches = []
+    this.backToIdle()
   }
 
   triggerSave() {
@@ -221,11 +253,12 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   }
 
   async resume() {
-    if (this.abort) return
+    if (this.abort) return await this._fin
     if (!this.checkAllToolCallsFinished()) {
       this.handleToolCall()
-      return
+      return await this._fin
     }
+    this._fin = new Promise(res => this._finRes = res)
     for (const [content, _] of this.unfinishedDispatches) {
       this.appendMessage({
         role: "user",
@@ -239,12 +272,14 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     if (this.state == "tool_call")
       this.handleToolCall()
     this.triggerSave()
+    await this._fin
   }
   next() {
     if (this.state == "idle") this.updateState("run")
     return this.resume()
   }
   backToIdle() {
+    this._finRes()
     this.updateState("idle")
     this.triggerSave()
     if (this.unfinishedDispatches.some(a => a[1])) this.next()
@@ -263,10 +298,12 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   
   appendMessage(message: any) {
     transcript(this, message)
-    this.context.push({
+    const msg = {
       data: message,
       meta: this._generateMetadataFor(message)
-    })
+    }
+    this.context.push(msg)
+    this.event.emit("appendMessage", msg)
     this.sync(true)
   }
   providerMessage(message: any, finish_reason: FinishReason) {
@@ -284,7 +321,9 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     return this.context.map(a => a.data)
   }
   providerGetProps() {
-    return this.props
+    return Object.assign({}, this.props, {
+      tool_choices: this.toolChoices
+    })
   }
   providerGetTools() {
     return this.tools.map(a => this.manager.app.tool.get(a)).filter(Boolean)
@@ -298,6 +337,44 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     for (const msg of this.context)
       inst.appendMessage(msg.data)
     return inst
+  }
+
+  primary<T>(clazz: new (...args: any[]) => T): T {
+    return [...this.modules.values()].find(a => a instanceof clazz) as T
+  }
+  moduleDef(rec: Record<string, (as: AgentSession) => AgentSessionModule<any>>) {
+    const ks = [...this.modules.keys(), ...this.unsolvedModules.map(a => a[0])]
+    for (const k of ks) {
+      if (!Object.hasOwn(rec, k)) this.modules.get(k)?.remove()
+    }
+    const m = []
+    for (const k of Object.keys(rec)) {
+      if (!this.modules.has(k)) m.push(rec[k](this))
+    }
+
+    m.forEach(m => m.inject())
+  }
+
+  copyTo(target: AgentSession<any, any, any>) {
+    target.init(this.provider)
+    target.tools = this.tools.concat()
+    for (const m of this.context) {
+      target.appendMessage(m.data)
+    }
+  }
+
+  finishToolCallsWithEmpty() {
+    const last = this.context.findLast(a => a.data.role == "assistant")
+    if (!last) return
+    const { tool_calls } = last.data
+    if (tool_calls && tool_calls.length != 0) {
+      const meta = last.meta as any
+      const dir = meta.tool_calls ??= {}
+
+      for (const {id} of tool_calls) {
+        this.completeToolCall(id, "", dir)
+      }
+    }
   }
 
   private handleToolCall() {
@@ -324,17 +401,28 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     dir[id] = {}
     try {
       const args = JSON.parse(args_str)
-      if (!Object.hasOwn(dir, id)) {
-        dir[id].data = tool.init(this, args)
-        this.sync();
+      try {
+        if (!Object.hasOwn(dir[id], "data")) {
+          dir[id].data = tool.init(this, args)
+          this.sync();
+        }
+        (async () => {
+          try {
+            const data = dir[id].data
+            const ret = await tool.resume(this, args, data)
+            const result = tool.result(this, args, data, ret)
+            this.completeToolCall(id, result, dir)
+          } catch (e) {
+            console.error(e)
+            this.completeToolCall(id, "Error: " + String(e), dir)
+          }
+        })()
+      } catch (e) {
+            console.error(e)
+        this.completeToolCall(id, "Error: " + String(e), dir)
       }
-      (async () => {
-        const data = dir[id].data
-        const ret = await tool.resume(this, args, data)
-        const result = tool.result(this, args, data, ret)
-        this.completeToolCall(id, result, dir)
-      })()
     } catch (e) {
+      console.error(e)
       this.completeToolCall(id, "Error while JSON parsing: " + e, dir)
     }
   }
@@ -345,6 +433,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       tool_call_id: id,
       content
     })
+    dir[id] ??= {}
     delete dir[id].data
     dir[id].finished = true
     this.sync();

@@ -8,11 +8,13 @@ import { simpleTool } from "./tool";
 import { UserMessageTriggerDispatch } from "./trigger";
 
 type InstPersist = {
-  modules: [string, string][]
+  modules: [string, string][],
+  agentInited: boolean
 }
 
 export class Instance {
   agent!: InstanceAgentSession
+  agentInited: boolean = false
   client: ClientBus
 
   id: string
@@ -27,13 +29,14 @@ export class Instance {
   modules: Map<string, InstanceModule> = new Map()
   unsolvedModules: [string, string][] = []
 
-  constructor(protected manager: InstanceManager, id: string) {
+  constructor(public manager: InstanceManager, id: string) {
     this.id = id
     this.client = manager.client.child(id)
     this.data = manager.data.child(id)
     this.instData = this.data.file("_inst")
 
-    this.client.handle("message", (msg) => {
+    this.client.handle("message", async (msg) => {
+      if (!this.agentInited) await this.agent.reset()
       this.agent.dispatch(new UserMessageTriggerDispatch(msg))
       this.client.emit("message", {
         role: "user", content: msg
@@ -42,20 +45,29 @@ export class Instance {
   }
 
   init() {
-    this.agent = this.manager.type(this.id)
+    this.agent = this.manager.type(this.namespace() + "agent")
     this.agentReady()
     this.sync()
     // this.agent inits externally
   }
   remove() {
+    for (const m of this.modules.values()) {
+      m.remove()
+    }
     this.agent.remove()
+  }
+
+  namespace() {
+    return "inst/" + this.id + "/"
   }
 
   load() {
     const data = this.instData.load({
-      modules: []
+      modules: [],
+      agentInited: false
     })
-    this.agent = this.manager.app.agent.load(this.id) as InstanceAgentSession
+    this.agentInited = data.agentInited
+    this.agent = this.manager.app.agent.load(this.namespace() + "agent") as InstanceAgentSession
     this.agentReady()
     for (const [type, id] of data.modules) {
       const t = InstanceModule.registry.get(type)
@@ -67,6 +79,9 @@ export class Instance {
       this.modules.set(id, m)
       m.load()
     }
+    for (const m of this.modules.values()) {
+      m.inject()
+    }
     this.sync()
     return data
   }
@@ -74,15 +89,18 @@ export class Instance {
     this.manager.app.agent.save(this.agent)
     for (const m of this.modules.values()) m.save()
     this.instData.save({
-      modules: [...this.modules.entries()].map(([k, v]) => [k, v.type()] as [string, string]).concat(this.unsolvedModules)
+      modules: [...this.modules.entries()].map(([k, v]) => [k, v.type()] as [string, string]).concat(this.unsolvedModules),
+      agentInited: this.agentInited
     })
   }
 
   agentReady() {
     this.agent.instance = this
-    this.agent.tools = [
-      this.manager.sayTool
-    ]
+    this.agent.event.on("reset", () => {
+      this.agent.tools.push(this.manager.sayTool)
+      this.agentInited = true
+      this.save()
+    })
     this.agent.event.updater("state", () => {
       this.state = this.agent.state != "idle"? "run": "idle"
       this.sync()
@@ -99,6 +117,23 @@ export class Instance {
       agent: this.agent.client.path,
       state: this.state
     })
+  }
+
+  primary<T>(clazz: new (...args: any[]) => T): T {
+    return [...this.modules.values()].find(a => a instanceof clazz) as T
+  }
+
+  moduleDef(rec: Record<string, (i: Instance) => InstanceModule>) {
+    const ks = [...this.modules.keys(), ...this.unsolvedModules.map(a => a[0])]
+    for (const k of ks) {
+      if (!Object.hasOwn(rec, k)) this.modules.get(k)?.remove()
+    }
+    const m = []
+    for (const k of Object.keys(rec)) {
+      if (!this.modules.has(k)) m.push(rec[k](this))
+    }
+
+    m.forEach(m => m.inject())
   }
 }
 
@@ -154,7 +189,6 @@ export class InstanceManager {
     inst.init()
     this.event.emit("instCreate", inst)
     this.event.emit("inst", inst)
-    setTimeout(() => this.sync())
     return inst
   }
 
@@ -205,16 +239,19 @@ export class InstanceManager {
         properties: {
           "words": {
             type: "string",
-            maxLength: 48
+            maxLength: 64
           }
         }
       }
     }, async (agent, {words}) => {
-      if (agent instanceof InstanceAgentSession) {
-        agent.instance.agentSay(words)
-        return ""
-      }
-      throw new Error("Must be InstanceAgentSession to call this tool.")
+      ensureInstanceAgentSession(agent)
+      agent.instance.agentSay(words)
+      return ""
     }))
   }
+}
+
+export function ensureInstanceAgentSession(d: any): asserts d is InstanceAgentSession {
+  if (!(d instanceof InstanceAgentSession)) 
+    throw new Error("Must be InstanceAgentSession to call this tool.")
 }

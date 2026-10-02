@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export class DataHandle {
   constructor(public basePath: string) {
@@ -14,6 +14,7 @@ export class DataHandle {
 
   file<T extends Object>(name: string): DataFileHandle<T> {
     const sub = join(this.basePath, name + ".json")
+      mkdirSync(dirname(sub), {recursive: true})
 
     return {
       load: (def: T) => {
@@ -28,6 +29,7 @@ export class DataHandle {
 
   raw(name: string): DataFileHandle<string> {
     const sub = join(this.basePath, name)
+    mkdirSync(dirname(sub), {recursive: true})
     return {
       load: (def: string) => {
         if (!existsSync(sub)) return def

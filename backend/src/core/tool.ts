@@ -33,6 +33,7 @@ export function simpleTool<A>(desc: ToolDescription, func: (session: AgentSessio
 export class ToolManager {
   tools: Map<string, Tool<any, any, any>> = new Map()
 
+  // could be called multiple times
   register(tool: Tool<any, any, any>) {
     const name = tool.description().name
     this.tools.set(name, tool)
