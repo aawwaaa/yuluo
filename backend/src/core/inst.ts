@@ -15,7 +15,11 @@ type InstPersist = {
 export class Instance {
   agent!: InstanceAgentSession
   agentInited: boolean = false
-  client: ClientBus
+  client: ClientBus<{
+    agent: string[],
+    state: string,
+    modules: Record<string, string[]>
+  }>
 
   id: string
   data: DataHandle
@@ -115,7 +119,9 @@ export class Instance {
   sync() {
     this.client.push({
       agent: this.agent.client.path,
-      state: this.state
+      state: this.state,
+      modules: Object.fromEntries([...this.modules.entries()]
+        .map(a => [a[0], a[1].clientPath()]).filter(a => a[1]))
     })
   }
 
@@ -134,6 +140,12 @@ export class Instance {
     }
 
     m.forEach(m => m.inject())
+  }
+
+  info(msg: string) {
+    this.client.emit("message", {
+      role: "info", content: msg
+    })
   }
 }
 

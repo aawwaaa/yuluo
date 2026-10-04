@@ -25,6 +25,8 @@ export class AgentSessionModule<Data> {
   inject() {
     return this
   }
+
+  clientPath(): string[] | null { return null }
 }
 
 export class InstanceModule {
@@ -51,4 +53,6 @@ export class InstanceModule {
   inject() {
     return this
   }
+
+  clientPath(): string[] | null { return null }
 }

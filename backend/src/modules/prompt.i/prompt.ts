@@ -6,6 +6,7 @@ import { ensureInstanceAgentSession, Instance } from "../../core/inst"
 import { InstanceModule } from "../../core/module"
 import { loadPrompt } from "../../core/prompt"
 import { Tool } from "../../core/tool"
+import { SystemRequestTriggerDispatch } from "../../core/trigger"
 import { datetimeid } from "../../core/util"
 import { ASMContext, CTX } from "../context.as/context"
 
@@ -23,10 +24,12 @@ export class IMPrompt extends InstanceModule {
   data: DataHandle
 
   moduleData: DataFileHandle<{
-    prompts: string[]
+    prompts: string[],
+    allowInfluence: boolean
   }>
 
   prompts: Map<string, DataFileHandle<string>> = new Map()
+  allowInfluence: boolean = true
 
   private _offs: (() => void)[]
 
@@ -38,7 +41,8 @@ export class IMPrompt extends InstanceModule {
     this.moduleData = this.data.file("_module")
 
     this._offs.push(this.inst.agent.event.on("reset", () => {
-      this.inst.agent.tools.push(IMPrompt.toolInfluence)
+      if (this.allowInfluence)
+        this.inst.agent.tools.push(IMPrompt.toolInfluence)
     }))
   }
 
@@ -78,15 +82,18 @@ export class IMPrompt extends InstanceModule {
     super.load()
 
     const d = this.moduleData.load({
-      prompts: []
+      prompts: [],
+      allowInfluence: true
     })
+    this.allowInfluence = d.allowInfluence
     for (const k of d.prompts) {
       this.prompts.set(k, this.data.raw(k + ".md"))
     }
   }
   save(): void {
     this.moduleData.save({
-      prompts: [...this.prompts.keys()]
+      prompts: [...this.prompts.keys()],
+      allowInfluence: this.allowInfluence
     })
   }
 
@@ -141,14 +148,9 @@ export class IMPrompt extends InstanceModule {
         s.copyTo(agent)
         agent.finishToolCallsWithEmpty()
         agent.toolChoices = "none"
-        agent.appendMessage({
-          role: "user",
-          content: `<system src="prompt_influence">\n`
-            + loadPrompt(p.alter ?? "modules/prompt.i/alter").replace("${prompt}", p.value)
-            + `\n</system>`
-        })
-        agent.next()
-        agent.triggerSave()
+        agent.dispatch(new SystemRequestTriggerDispatch(
+          "prompt_influence",
+          loadPrompt(p.alter ?? "modules/prompt.i/alter").replace("${prompt}", p.value)))
         return agent.id
       },
       resume: async (s, {id}, sid) => {

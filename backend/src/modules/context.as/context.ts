@@ -1,4 +1,4 @@
-import { AgentSession } from "../../core/agent";
+import { AgentSession, Message } from "../../core/agent";
 import { ServerApp } from "../../core/app";
 import { AgentSessionModule } from "../../core/module";
 
@@ -6,9 +6,15 @@ export type ContextInjector = (s: AgentSession) => object[] // raw message(witho
 
 const CONTEXT = "$ctx"
 
-export class ASMContext extends AgentSessionModule<{}> {
+type Persist = {
+  currentSegment: string
+  segments: string[]
+}
+
+export class ASMContext extends AgentSessionModule<Persist> {
   registry: [number, ContextInjector][] = []
   currentSegment: string = ""
+  segments: string[] = []
   
   private _offs: (() => void)[]
 
@@ -22,6 +28,7 @@ export class ASMContext extends AgentSessionModule<{}> {
         for (const m of i(this.session)) this.session.appendMessage(m)
       }
       this.currentSegment = ""
+      this.segments = [CONTEXT, ""]
     }))
     this._offs.push(this.session.event.on("appendMessage", (m) => {
       m.meta.segment = this.currentSegment
@@ -51,6 +58,33 @@ export class ASMContext extends AgentSessionModule<{}> {
 
   type(): string {
     return "context"
+  }
+
+  filter(q: (segment: string, message: Message<any>) => boolean): Message<any>[] {
+    return this.session.context.filter(a => q((a.meta as any).segment, a))
+  }
+
+  label(segment: string) {
+    this.currentSegment = segment
+    this.segments.push(segment)
+    for (const m of this.session.context.slice(
+      this.session.context.findLastIndex(a => a.data.role == "user")
+    )) (m.meta as any).segment = segment
+  }
+
+  after(segment: string, q: string) {
+    const is = this.segments.indexOf(segment)
+    const qs = this.segments.indexOf(q)
+    return qs >= is
+  }
+
+  save(): Persist {
+    return {segments: this.segments, currentSegment: this.currentSegment}
+  }
+
+  load({ segments, currentSegment }: Persist): void {
+    this.segments = segments ?? [CONTEXT, ""]
+    this.currentSegment = currentSegment
   }
 
   static register(_app: ServerApp) {

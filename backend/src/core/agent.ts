@@ -90,7 +90,7 @@ export type AgentSessionBasePersist = {
   state: AgentState,
   props: ProviderProps,
   tools: string[],
-  unfinishedDispatches: [content: string, next: boolean][],
+  unfinishedDispatches: [content: string, role: string, next: boolean][],
 
   modules: [string, string, any][]
 }
@@ -98,7 +98,7 @@ export type AgentSessionBasePersist = {
 export type AgentSessionBaseEvent = {
   state: [state: string],
   token: [token: StreamToken],
-  dispatch: [source: TriggerDispatch, res: { content: string, prevent: boolean }],
+  dispatch: [source: TriggerDispatch, res: { content: string, role: string, prevent: boolean }],
   appendMessage: [message: Message<any>]
 
   remove: [],
@@ -143,7 +143,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   toolChoices: ProviderProps["tool_choice"] = "auto"
   state: AgentState = "idle"
 
-  unfinishedDispatches: [content: string, next: boolean][] = []
+  unfinishedDispatches: [content: string, role: string, next: boolean][] = []
 
   modules: Map<string, AgentSessionModule<any>> = new Map()
   unsolvedModules: [string, string, any][] = []
@@ -237,17 +237,19 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.client.data({
       state: this.state,
       context: this.context,
-      tokenCache: this.tokenCache
+      tokenCache: this.tokenCache,
+      modules: Object.fromEntries([...this.modules.entries()]
+        .map(a => [a[0], a[1].clientPath()]).filter(a => a[1]))
     })
     if (push) this.client.sync()
   }
 
   async dispatch(trigger: TriggerDispatch) {
-    const d = {content: trigger.content(), prevent: false}
+    const d = {content: trigger.content(), role: trigger.role(), prevent: false}
     await this.event.emit("dispatch" as any, d)
     if (d.prevent) return
     const nextRequired = trigger.nextRequired()
-    this.unfinishedDispatches.push([d.content, nextRequired])
+    this.unfinishedDispatches.push([d.content, d.role, nextRequired])
     this.triggerSave()
     if (this.state == "idle" && nextRequired) this.next()
   }

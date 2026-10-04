@@ -11,6 +11,7 @@ import { IMPrompt } from "./modules/prompt.i/prompt"
 import { start } from "node:repl"
 import { instLinghe } from "./inst/linghe"
 import { IMIdentity } from "./modules/identity.i/identity"
+import { IMEmotion } from "./modules/emotion.i/emotion"
 
 const BASE_DIR = join(__dirname, "../data")
 
@@ -32,6 +33,7 @@ const deepseek = app.provider.register("deepseek", new OpenAIProvider({
 ASMContext.register(app)
 IMPrompt.register(app)
 IMIdentity.register(app)
+IMEmotion.register(app)
 
 const testTool = app.tool.register(simpleTool<{
   test: string

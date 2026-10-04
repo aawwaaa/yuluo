@@ -3,7 +3,9 @@ import { Instance } from "../core/inst"
 import { loadPrompt } from "../core/prompt"
 import { ServiceProvier } from "../core/provider"
 import { ASMContext, CTX } from "../modules/context.as/context"
+import { IMEmotion } from "../modules/emotion.i/emotion"
 import { IMIdentity } from "../modules/identity.i/identity"
+import { PROMPT_MEMORY } from "../modules/memory.i/memory"
 import { IMPrompt } from "../modules/prompt.i/prompt"
 
 function instConf(inst: Instance) {
@@ -13,11 +15,17 @@ function instConf(inst: Instance) {
   })
   inst.moduleDef({
     "prompt": (i) => new IMPrompt(i, "prompt").init(),
-    "identity": (i) => new IMIdentity(i, "identity").init()
+    "identity": (i) => new IMIdentity(i, "identity").init(),
+    "emotion": (i) => new IMEmotion(i, "emotion").init()
   })
   inst.primary(IMPrompt)
+    .default(PROMPT_MEMORY, {
+      value: loadPrompt("inst/" + id + "/default/memory")
+    })
   inst.primary(IMIdentity)
     .default(loadPrompt("inst/" + id + "/default/identity"), {})
+  inst.primary(IMEmotion)
+    .default("茫然，一丝迷茫，好奇，些许期待，激动")
 
   inst.agent.primary(ASMContext)
     .add(() => [{

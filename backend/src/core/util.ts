@@ -12,3 +12,11 @@ export function datetimeid() {
     + date.getMinutes().toString().padStart(2, '0')
     + date.getSeconds().toString().padStart(2, '0')
 }
+
+export function datetimeidpath() {
+  const date = new Date()
+  return dateid() + "/"
+    + date.getHours().toString().padStart(2, '0')
+    + date.getMinutes().toString().padStart(2, '0')
+    + date.getSeconds().toString().padStart(2, '0')
+}

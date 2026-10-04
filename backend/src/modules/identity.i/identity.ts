@@ -10,7 +10,7 @@ const defaultConfig = {
   role: "assistant"
 }
 
-const KEY = "identity"
+export const PROMPT_IDENTITY = "identity"
 
 export class IMIdentity extends InstanceModule {
   _injector?: ContextInjector
@@ -22,7 +22,7 @@ export class IMIdentity extends InstanceModule {
   default(value: string, cfg: Partial<typeof defaultConfig> = defaultConfig) {
     const prompt = this.inst.primary(IMPrompt)
     if (!prompt) throw new Error("Required IMPrompt but found nothing.")
-    prompt.default(KEY, {
+    prompt.default(PROMPT_IDENTITY, {
       value, ...defaultConfig, ...cfg
     })
   }
@@ -35,7 +35,7 @@ export class IMIdentity extends InstanceModule {
     context.add(() => {
       const prompt = this.inst.primary(IMPrompt)
       if (!prompt) return []
-      const identity = prompt.ofOrNull(KEY)
+      const identity = prompt.ofOrNull(PROMPT_IDENTITY)
       if (!identity) return []
       return [{
         role: identity.role ?? "assistant",

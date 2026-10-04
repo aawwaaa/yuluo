@@ -16,10 +16,14 @@ export const Instance: FC<{
   const [conversations, setConversations] = useState<JSX.Element[]>([])
 
   useEffect(() => bus?.on("message", ({role, content}) => {
-    setConversations(c => [...c, <div className={"line role-" + role}>
-      <span className="role tag tag-outline">{role}</span>
-      <span className="content">{content}</span>
-    </div>])
+    setConversations(c => [...c, role == "info"
+        ? <div className="line role-info">
+            <span className="content">{content}</span>
+          </div>
+        : <div className={"line role-" + role}>
+            <span className="role tag tag-outline">{role}</span>
+            <span className="content">{content}</span>
+          </div>])
   }), [bus, setConversations])
   
   return <div className="instance">
