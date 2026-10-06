@@ -2,7 +2,7 @@ import { ChatCompletionTool } from "openai/resources";
 import { AgentSession } from "./agent";
 import { ServerApp } from "./app";
 
-export interface ServiceProvier {
+export interface ServiceProvider {
   defaultProps(): ProviderProps
   register(manager: ProviderManager, id: string): void
   id: string
@@ -15,7 +15,7 @@ export type StreamToken =
 export type AcceptableMessages = any
 export type ProviderProps = {
   model: string,
-  tempeature: number
+  temperature: number
   thinking: { type: "enabled" | "disabled" },
   reasoning_effort: "low" | "high" | "max",
   max_tokens?: number,
@@ -29,7 +29,7 @@ export type FinishReason = "stop" | "length" | "content_filter" | "tool_calls" |
 export class ProviderManager {
   app: ServerApp
 
-  providers: Map<string, ServiceProvier> = new Map()
+  providers: Map<string, ServiceProvider> = new Map()
   
   constructor(app: ServerApp) {
     this.app = app
@@ -40,7 +40,7 @@ export class ProviderManager {
     return this.providers.get(id)!
   }
 
-  register(id: string, provider: ServiceProvier) {
+  register(id: string, provider: ServiceProvider) {
     provider.register(this, id)
     this.providers.set(id, provider)
     return provider

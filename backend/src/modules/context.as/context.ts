@@ -67,9 +67,9 @@ export class ASMContext extends AgentSessionModule<Persist> {
   label(segment: string) {
     this.currentSegment = segment
     this.segments.push(segment)
-    for (const m of this.session.context.slice(
+    for (const m of this.session.context.slice(Math.max(0, 
       this.session.context.findLastIndex(a => a.data.role == "user")
-    )) (m.meta as any).segment = segment
+    ))) (m.meta as any).segment = segment
   }
 
   after(segment: string, q: string) {

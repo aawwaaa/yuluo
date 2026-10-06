@@ -1,10 +1,10 @@
 import OpenAI from "openai";
 import { AgentSession } from "../agent";
-import { ProviderManager, ProviderProps, ServiceProvier } from "../provider";
+import { ProviderManager, ProviderProps, ServiceProvider } from "../provider";
 import { ClientOptions } from "openai";
 import { ChatCompletionChunk, ChatCompletionFunctionTool } from "openai/resources";
 
-export class OpenAIProvider implements ServiceProvier {
+export class OpenAIProvider implements ServiceProvider {
   client: OpenAI
 
   constructor(config: ClientOptions, private props: ProviderProps) {

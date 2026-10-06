@@ -1,7 +1,7 @@
 import { ServerApp } from "../core/app"
 import { Instance } from "../core/inst"
 import { loadPrompt } from "../core/prompt"
-import { ServiceProvier } from "../core/provider"
+import { ServiceProvider } from "../core/provider"
 import { ASMContext, CTX } from "../modules/context.as/context"
 import { IMEmotion } from "../modules/emotion.i/emotion"
 import { IMIdentity } from "../modules/identity.i/identity"
@@ -38,11 +38,11 @@ function instConf(inst: Instance) {
 }
 
 
-export function instLinghe(app: ServerApp, provider: ServiceProvier) {
+export function instLinghe(app: ServerApp, provider: ServiceProvider) {
   const inst = app.inst.loadOrCreate("linghe", (inst) => {
     inst.agent.init(provider)
 
-    inst.agent.props.tempeature = 1.2
+    inst.agent.props.temperature = 1.2
   })!
   instConf(inst)
 

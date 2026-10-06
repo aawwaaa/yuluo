@@ -25,7 +25,7 @@ const deepseek = app.provider.register("deepseek", new OpenAIProvider({
   apiKey: process.env.DEEPSEEK_API_KEY
 }, {
   model: "deepseek-flash",
-  tempeature: 0.8,
+  temperature: 0.8,
   thinking: { type: "disabled" },
   reasoning_effort: "high",
   max_tokens: 2048

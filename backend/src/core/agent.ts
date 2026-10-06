@@ -3,7 +3,7 @@ import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
 import { AgentSessionModule } from "./module";
-import { FinishReason, ProviderProps, ServiceProvier, StreamToken } from "./provider";
+import { FinishReason, ProviderProps, ServiceProvider, StreamToken } from "./provider";
 import { transcript } from "./transcript";
 import { TriggerDispatch } from "./trigger";
 
@@ -138,7 +138,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
 
   context: Message<Meta>[] = []
   tokenCache: StreamToken[] = []
-  provider!: ServiceProvier
+  provider!: ServiceProvider
   props!: ProviderProps
   tools: string[] = []
   toolChoices: ProviderProps["tool_choice"] = "auto"
@@ -190,7 +190,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.sync()
   }
 
-  init(provider: ServiceProvier) {
+  init(provider: ServiceProvider) {
     this.provider = provider
     this.props = JSON.parse(JSON.stringify(provider.defaultProps()))
     this.sync()
@@ -333,7 +333,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   }
   providerGetProps(): ProviderProps {
     return Object.assign({}, this.props, {
-      tool_choices: this.toolChoices
+      tool_choice: this.toolChoices
     })
   }
   providerGetTools() {
@@ -421,7 +421,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       console.warn("Unknown tool: ", name)
       return
     }
-    dir[id] = {}
+    dir[id] ??= {}
     try {
       const args = JSON.parse(args_str)
       try {

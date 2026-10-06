@@ -17,7 +17,7 @@ type ServerMessage =
 
 export class Client {
   websocket: WebSocket | null = null
-  listenings: Map<ClientBus, number> = new Map()
+  listeners: Map<ClientBus, number> = new Map()
 
   calls: Record<string, [resolve: Function, reject: Function]> = {}
 
@@ -84,33 +84,33 @@ export class Client {
   }
 
   close() {
-    for (const a of this.listenings.keys()) {
+    for (const a of this.listeners.keys()) {
       a.detach()
       a.client = null
     }
     this.websocket?.close()
-    this.listenings.clear()
+    this.listeners.clear()
 
     clearInterval(this.timer)
   }
 
   attach(bus: ClientBus) {
-    if (!this.listenings.has(bus)) {
+    if (!this.listeners.has(bus)) {
       bus.client = this
       bus.attach()
     }
-    this.listenings.set(bus, (this.listenings.get(bus) ?? 0) + 1)
+    this.listeners.set(bus, (this.listeners.get(bus) ?? 0) + 1)
     bus.sync()
   }
   detach(bus: ClientBus) {
-    const cnt = (this.listenings.get(bus) ?? 0) - 1
+    const cnt = (this.listeners.get(bus) ?? 0) - 1
     if (cnt <= 0) {
-      this.listenings.delete(bus)
+      this.listeners.delete(bus)
 
       bus.detach()
       bus.client = null
     }
-    else this.listenings.set(bus, cnt)
+    else this.listeners.set(bus, cnt)
   }
 
   sendMessage(msg: ServerMessage) {
