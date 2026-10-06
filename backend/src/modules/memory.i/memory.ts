@@ -8,6 +8,7 @@ import { SystemRequestTriggerDispatch, TriggerDispatch } from "../../core/trigge
 import { datetimeidpath } from "../../core/util";
 import { ASMContext, CTX } from "../context.as/context";
 import { IMPrompt } from "../prompt.i/prompt";
+import { MemoryDatabase } from "./database";
 
 type MemorizeProcessData = {
   checkpoint: string,
@@ -48,10 +49,13 @@ export class IMMemory extends InstanceModule {
 
   context?: ASMContext
 
+  database: MemoryDatabase
+
   constructor(protected inst: Instance, public id: string) {
     super(inst, id)
     this.data = inst.data.child(id)
     this.moduleData = this.data.file("_module")
+    this.database = new MemoryDatabase(this.data.child("_database"))
 
     this._offs.push(this.inst.agent.event.on("reset", () => {
       const checkpoint = datetimeidpath()
@@ -169,13 +173,17 @@ export class IMMemory extends InstanceModule {
     await agent.resume()
     const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content
 
+    const memRaw = this.attachMetadata(msg)
+
     // TODO context clip, RAG, ...
-    this.data.raw(data.checkpoint + ".md").save(this.attachMetadata(msg))
+    this.data.raw(data.checkpoint + ".md").save(memRaw)
 
     delete this.proceedingMemorize[data.checkpoint]
     this.setCheckpoint(data.checkpoint)
     this.actives.push(data.checkpoint)
     this.save()
+
+    await this.database.add(parseMemoryMarkdown(data.checkpoint, memRaw))
   }
 
   get(checkpoint: string): Memory | null {
@@ -237,6 +245,7 @@ function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
     if (current == "" && l.startsWith("created: ")) {
       out.created = +l.slice(l.indexOf(": ") + ": ".length)
     }
+    if (l == "```") continue
     if (l == "# Abstract"){
       current = "abstract"
       continue
