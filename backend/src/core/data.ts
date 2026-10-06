@@ -12,9 +12,18 @@ export class DataHandle {
     return new DataHandle(sub)
   }
 
+  exists(name: string): boolean {
+    const sub = join(this.basePath, name + ".json")
+    return existsSync(sub)
+  }
+  existsRaw(name: string): boolean {
+    const sub = join(this.basePath, name)
+    return existsSync(sub)
+  }
+
   file<T extends Object>(name: string): DataFileHandle<T> {
     const sub = join(this.basePath, name + ".json")
-      mkdirSync(dirname(sub), {recursive: true})
+    mkdirSync(dirname(sub), {recursive: true})
 
     return {
       load: (def: T) => {

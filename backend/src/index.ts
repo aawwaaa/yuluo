@@ -12,6 +12,7 @@ import { start } from "node:repl"
 import { instLinghe } from "./inst/linghe"
 import { IMIdentity } from "./modules/identity.i/identity"
 import { IMEmotion } from "./modules/emotion.i/emotion"
+import { IMMemory } from "./modules/memory.i/memory"
 
 const BASE_DIR = join(__dirname, "../data")
 
@@ -25,7 +26,7 @@ const deepseek = app.provider.register("deepseek", new OpenAIProvider({
 }, {
   model: "deepseek-flash",
   tempeature: 0.8,
-  thinking: { type: "enabled" },
+  thinking: { type: "disabled" },
   reasoning_effort: "high",
   max_tokens: 2048
 }))
@@ -34,6 +35,7 @@ ASMContext.register(app)
 IMPrompt.register(app)
 IMIdentity.register(app)
 IMEmotion.register(app)
+IMMemory.register(app)
 
 const testTool = app.tool.register(simpleTool<{
   test: string
@@ -103,7 +105,8 @@ async function main() {
     prompt: "yuluo> "
   })
   Object.assign(repl.context, {
-    app, inst, IMPrompt, ASMContext, loadPrompt
+    app, inst, IMPrompt, ASMContext, IMIdentity, IMEmotion, IMMemory, loadPrompt,
+    memt: async () => await inst.primary(IMMemory).memorize().promise
   })
 }
 

@@ -1,0 +1,266 @@
+import { AgentSession } from "../../core/agent";
+import { ServerApp } from "../../core/app";
+import { DataFileHandle, DataHandle } from "../../core/data";
+import { Instance } from "../../core/inst";
+import { InstanceModule } from "../../core/module";
+import { loadPrompt } from "../../core/prompt";
+import { SystemRequestTriggerDispatch, TriggerDispatch } from "../../core/trigger";
+import { datetimeidpath } from "../../core/util";
+import { ASMContext, CTX } from "../context.as/context";
+import { IMPrompt } from "../prompt.i/prompt";
+
+type MemorizeProcessData = {
+  checkpoint: string,
+  session: string
+}
+
+const defaultConfig = {
+  alter: "modules/memory.i/alter",
+  template: "modules/memory.i/template",
+  value: loadPrompt("modules/memory.i/default")
+}
+
+export const PROMPT_MEMORY = "memory"
+
+export type Memory = {
+  checkpoint: string,
+  abstract: string,
+  emotion: string,
+  detail: string,
+  keep: string
+}
+
+export class IMMemory extends InstanceModule {
+  data: DataHandle
+  moduleData: DataFileHandle<{
+    checkpoint: string,
+    proceedingMemorize: [string, MemorizeProcessData][],
+    actives: string[]
+  }>
+
+  private _offs: (() => void)[] = []
+
+  checkpoint: string = datetimeidpath()
+  actives: string[] = []
+
+  proceedingMemorize: Record<string, {data: MemorizeProcessData, promise: Promise<void>}> = {}
+
+  context?: ASMContext
+
+  constructor(protected inst: Instance, public id: string) {
+    super(inst, id)
+    this.data = inst.data.child(id)
+    this.moduleData = this.data.file("_module")
+
+    this._offs.push(this.inst.agent.event.on("reset", () => {
+      const checkpoint = datetimeidpath()
+      this.setCheckpoint(checkpoint)
+    }))
+    this._offs.push(this.inst.agent.event.on("resetPre", () => {
+      this.initModsData()
+    }))
+  }
+
+  initModsData() {
+    this.inst.agent.mods.memory = {
+      known: []
+    }
+  }
+
+  detach(): void {
+    this._offs.forEach(f => f())
+    super.detach()
+  }
+
+  load(): void {
+    super.load()
+
+    const d = this.moduleData.load({
+      checkpoint: datetimeidpath(),
+      proceedingMemorize: [],
+      actives: []
+    })
+    this.checkpoint = d.checkpoint
+    this.actives = d.actives
+    this.proceedingMemorize = Object.fromEntries(d.proceedingMemorize.map(([k, v]) => ([k, {
+      data: v, promise: this.resumeMemorize(v)
+    }])))
+  }
+
+  save(): void {
+    super.save()
+
+    this.moduleData.save({
+      checkpoint: this.checkpoint,
+      actives: this.actives,
+      proceedingMemorize: Object.entries(this.proceedingMemorize).map(a => [a[0], a[1].data])
+    })
+  }
+
+  type(): string {
+    return "memory"
+  }
+
+  inject(): this {
+    super.inject()
+    const ctx = this.inst.agent.primary(ASMContext)
+    if (ctx) {
+      this.context = ctx
+      ctx.currentSegment = this.checkpoint
+      ctx.add(() => this.actives.map(checkpoint => this.attachMemory(this.get(checkpoint)!))
+        .map(a => ({
+          role: "user",
+          content: a.replace(`memory`, `memory active`)
+        })), CTX.immutable)
+      ctx.add(() => [{
+        role: "system",
+        content: "<memory.i>Checkpoint: " + this.checkpoint + "</memory.i>"
+      }], CTX.context)
+    }
+    return this
+  }
+
+  setCheckpoint(checkpoint: string) {
+    this.checkpoint = checkpoint
+    this.save()
+
+    if (this.context) this.context.label(checkpoint)
+  }
+
+  defaultPrompt(cfg: Partial<typeof defaultConfig> = defaultConfig) {
+    const prompt = this.inst.primary(IMPrompt)
+    if (!prompt) throw new Error("Required IMPrompt but found nothing.")
+    prompt.default(PROMPT_MEMORY, {
+      ...defaultConfig, ...cfg
+    })
+  }
+
+  memorize() {
+    const checkpoint = datetimeidpath()
+    const id = this.inst.namespace() + "memory/" + checkpoint
+    const agent = IMMemory.cons(id)
+    this.inst.agent.copyTo(agent)
+    const prompt = this.getPrompt()
+    agent.finishToolCallsWithEmpty()
+    agent.toolChoices = "none"
+    agent.props.thinking = { type: "enabled" }
+    agent.dispatch(new SystemRequestTriggerDispatch(
+      "memorize",
+      loadPrompt(prompt.template!)
+        .replace("${checkpoint}", this.checkpoint)
+        .replace("${prompt}", prompt.value)
+      ))
+    const data = {
+      checkpoint, session: agent.id
+    } as MemorizeProcessData
+    const o = this.proceedingMemorize[data.checkpoint] = {
+      data, promise: this.resumeMemorize(data)
+    }
+    this.save()
+    return o
+  }
+
+  async resumeMemorize(data: MemorizeProcessData): Promise<void> {
+    if (this.proceedingMemorize[data.checkpoint])
+      return await this.proceedingMemorize[data.checkpoint].promise
+
+    const agent = this.inst.manager.app.agent.load(data.session)
+    await agent.resume()
+    const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content
+
+    // TODO context clip, RAG, ...
+    this.data.raw(data.checkpoint + ".md").save(msg)
+
+    delete this.proceedingMemorize[data.checkpoint]
+    this.setCheckpoint(data.checkpoint)
+    this.actives.push(data.checkpoint)
+    this.save()
+  }
+
+  get(checkpoint: string): Memory | null {
+    if (!this.data.existsRaw(checkpoint + ".md")) return null
+    return parseMemoryMarkdown(checkpoint, this.data.raw(checkpoint + ".md").load(""))
+  }
+
+  attachMemory(memory: Memory) {
+    if (!this.inst.agent.mods.memory) this.initModsData()
+    const d = this.inst.agent.mods.memory
+    if (d.known.includes(memory.checkpoint)) {
+      return `<memory known cp="${memory.checkpoint}" />`
+    } else {
+      d.known.push(memory.checkpoint)
+      return loadPrompt("modules/memory.i/memory")
+        .replace("${checkpoint}", memory.checkpoint)
+        .replace("${emotion}", memory.emotion)
+        .replace("${abstract}", memory.abstract)
+    }
+  }
+
+  private getPrompt() {
+    const p = this.inst.primary(IMPrompt)?.of(PROMPT_MEMORY, defaultConfig) ?? defaultConfig
+    return p
+  }
+
+  static cons: (id: string) => IMMemorizeAS
+  
+  static register(app: ServerApp) {
+    InstanceModule.registry.set("memory", IMMemory)
+
+    IMMemory.cons = app.agent.register("memorize_as", IMMemorizeAS)
+  }
+}
+
+class IMMemorizeAS extends AgentSession {
+  type(): string {
+    return "memorize_as"
+  }
+}
+
+function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
+  const out = {
+    checkpoint,
+    abstract: "",
+    emotion: "",
+    detail: "",
+    keep: ""
+  }
+
+  let current = "abstract"
+  for (const l of data.split("\n")){
+    if (l == "# Abstract"){
+      current = "abstract"
+      continue
+    }
+    if (current == "abstract" && l.startsWith("* ")){
+      out.emotion = l.slice(2)
+      continue
+    }
+    if (l == "# Detail"){
+      current = "detail"
+      continue
+    }
+    if (l.startsWith("# keep: ")){
+      out.keep = l.slice(l.indexOf(": ") + ": ".length)
+      continue
+    }
+    (out as any)[current] += l + "\n"
+  }
+  out.abstract = out.abstract.trim()
+  out.detail = out.detail.trim()
+  return out
+}
+
+export class PassiveMemoryTriggerDispatch implements TriggerDispatch {
+  constructor(public data: string) {}
+
+  content(): string {
+    return `<memory.i passive>\n` + this.data + `\n</memory.i>`
+  }
+  role(): string {
+    return "user"
+  }
+  nextRequired(): boolean {
+    return false
+  }
+  
+}

@@ -22,6 +22,7 @@ export type ProviderProps = {
 
   tools?: Array<ChatCompletionTool>
   tool_choice?: "none" | "auto" | "required" | {type: "function", function: {name: string}}
+  stop?: string[]
 }
 export type FinishReason = "stop" | "length" | "content_filter" | "tool_calls" | "insufficient_system_resource"
 

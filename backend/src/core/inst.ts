@@ -4,6 +4,7 @@ import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
 import { InstanceModule } from "./module";
+import { FinishReason, ProviderProps } from "./provider";
 import { simpleTool } from "./tool";
 import { UserMessageTriggerDispatch } from "./trigger";
 
@@ -41,6 +42,7 @@ export class Instance {
 
     this.client.handle("message", async (msg) => {
       if (!this.agentInited) await this.agent.reset()
+      this.agent.toolsRequired = true
       this.agent.dispatch(new UserMessageTriggerDispatch(msg))
       this.client.emit("message", {
         role: "user", content: msg
@@ -101,7 +103,7 @@ export class Instance {
   agentReady() {
     this.agent.instance = this
     this.agent.event.on("reset", () => {
-      this.agent.tools.push(this.manager.sayTool)
+      this.agent.tools.push(this.manager.sayTool, this.manager.innerTool)
       this.agentInited = true
       this.save()
     })
@@ -149,10 +151,20 @@ export class Instance {
   }
 }
 
-export class InstanceAgentSession extends AgentSession<AgentSessionBasePersist, {
+export type InstanceAgentSessionPersist = AgentSessionBasePersist & {
+  stop: string | null,
+  mods: Record<string, any>
+}
+
+export class InstanceAgentSession extends AgentSession<InstanceAgentSessionPersist, {
   mods: Record<string, any>
 }> {
   instance!: Instance
+
+  stop: string | null = null
+  mods: Record<string, any> = {}
+
+  toolsRequired: boolean = false
 
   type(): string {
     return "inst"
@@ -162,6 +174,33 @@ export class InstanceAgentSession extends AgentSession<AgentSessionBasePersist, 
     return Object.assign({
       mods: {}
     }, super._generateMetadataFor(message))
+  }
+
+  providerGetProps(): ProviderProps {
+    const s = super.providerGetProps()
+    return Object.assign(s, {
+      stop: this.stop? (s.stop ?? []).concat([this.stop]): s.stop,
+      tool_choice: this.toolsRequired? "required": s.tool_choice
+    })
+  }
+
+  providerMessage(message: any, finish_reason: FinishReason) {
+    if (this.stop && finish_reason == "stop") message.content = this.stop
+    super.providerMessage(message, finish_reason)
+    this.toolsRequired = false
+  }
+
+  load(data: InstanceAgentSessionPersist): void {
+    super.load(data)
+    this.stop = data.stop
+    this.mods = data.mods ?? {}
+  }
+
+  save(): InstanceAgentSessionPersist {
+    return Object.assign(super.save(), {
+      stop: this.stop,
+      mods: this.mods
+    })
   }
 }
 
@@ -178,6 +217,7 @@ export class InstanceManager {
   insts: Map<string, Instance> = new Map()
 
   sayTool!: string
+  innerTool!: string
 
   event = new EventBus<{
     instCreate: [Instance],
@@ -257,6 +297,24 @@ export class InstanceManager {
     }, async (agent, {words}) => {
       ensureInstanceAgentSession(agent)
       agent.instance.agentSay(words)
+      return ""
+    }))
+
+    this.innerTool = this.app.tool.register(simpleTool<{
+      words: string
+    }>({
+      name: "inst_inner",
+      description: "Do nothing, always returns empty.",
+      parameters: {
+        type: "object",
+        properties: {
+          "d": {
+            type: "string"
+          }
+        },
+        required: ["d"]
+      }
+    }, async (_1, _2) => {
       return ""
     }))
   }

@@ -148,6 +148,7 @@ export class IMPrompt extends InstanceModule {
         s.copyTo(agent)
         agent.finishToolCallsWithEmpty()
         agent.toolChoices = "none"
+        agent.props.thinking = { type: "enabled" }
         agent.dispatch(new SystemRequestTriggerDispatch(
           "prompt_influence",
           loadPrompt(p.alter ?? "modules/prompt.i/alter").replace("${prompt}", p.value)))
