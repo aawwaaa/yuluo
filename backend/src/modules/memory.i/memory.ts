@@ -24,6 +24,7 @@ export const PROMPT_MEMORY = "memory"
 
 export type Memory = {
   checkpoint: string,
+  created: number,
   abstract: string,
   emotion: string,
   detail: string,
@@ -169,7 +170,7 @@ export class IMMemory extends InstanceModule {
     const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content
 
     // TODO context clip, RAG, ...
-    this.data.raw(data.checkpoint + ".md").save(msg)
+    this.data.raw(data.checkpoint + ".md").save(this.attachMetadata(msg))
 
     delete this.proceedingMemorize[data.checkpoint]
     this.setCheckpoint(data.checkpoint)
@@ -196,6 +197,11 @@ export class IMMemory extends InstanceModule {
     }
   }
 
+  protected attachMetadata(msg: string) {
+    return `created: ${Date.now()}
+${msg}`
+  }
+
   private getPrompt() {
     const p = this.inst.primary(IMPrompt)?.of(PROMPT_MEMORY, defaultConfig) ?? defaultConfig
     return p
@@ -219,14 +225,18 @@ class IMMemorizeAS extends AgentSession {
 function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
   const out = {
     checkpoint,
+    created: Date.now(),
     abstract: "",
     emotion: "",
     detail: "",
     keep: ""
   }
 
-  let current = "abstract"
+  let current = ""
   for (const l of data.split("\n")){
+    if (current == "" && l.startsWith("created: ")) {
+      out.created = +l.slice(l.indexOf(": ") + ": ".length)
+    }
     if (l == "# Abstract"){
       current = "abstract"
       continue
