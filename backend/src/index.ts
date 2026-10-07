@@ -106,7 +106,8 @@ async function main() {
   })
   Object.assign(repl.context, {
     app, inst, IMPrompt, ASMContext, IMIdentity, IMEmotion, IMMemory, loadPrompt,
-    memt: async () => await inst.primary(IMMemory).memorize().promise
+    memt: async () => await inst.primary(IMMemory).memorize().promise,
+    memd: (id: string) => inst.primary(IMMemory).delete(id)
   })
 }
 

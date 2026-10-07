@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export class DataHandle {
@@ -32,7 +32,10 @@ export class DataHandle {
       },
       save: (data) => {
         writeFileSync(sub, JSON.stringify(data, void 0, 2))
-      }
+      },
+      delete: () => {
+        renameSync(sub, sub + ".bak")
+      },
     }
   }
 
@@ -46,6 +49,9 @@ export class DataHandle {
       },
       save: (data) => {
         writeFileSync(sub, data)
+      },
+      delete: () => {
+        renameSync(sub, sub + ".bak")
       }
     }
   }
@@ -53,5 +59,7 @@ export class DataHandle {
 
 export type DataFileHandle<T> = {
   load(def: T): T,
-  save(data: T): void
+  save(data: T): void,
+
+  delete(): void
 }

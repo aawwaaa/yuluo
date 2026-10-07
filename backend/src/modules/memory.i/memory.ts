@@ -191,6 +191,17 @@ export class IMMemory extends InstanceModule {
     return parseMemoryMarkdown(checkpoint, this.data.raw(checkpoint + ".md").load(""))
   }
 
+  delete(checkpoint: string): void {
+    if (!this.data.existsRaw(checkpoint + ".md")) return
+    this.database.remove(checkpoint)
+    const i = this.actives.indexOf(checkpoint)
+    if (i != -1){
+      this.actives.splice(i, 1)
+      this.save()
+    }
+    this.data.raw(checkpoint + ".md").delete()
+  }
+
   attachMemory(memory: Memory) {
     if (!this.inst.agent.mods.memory) this.initModsData()
     const d = this.inst.agent.mods.memory
