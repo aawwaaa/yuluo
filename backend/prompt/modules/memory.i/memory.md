@@ -1,4 +1,4 @@
-<memory cp="${checkpoint}">
+<memory${extra} cp="${checkpoint}">
 ${abstract}
 
 * ${emotion}

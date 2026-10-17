@@ -12,6 +12,9 @@ import { IMPrompt } from "../prompt.i/prompt";
 import { extractContext } from "./context";
 import { MemoryDatabase } from "./database";
 
+const K = 3.7
+const ALPHA = 5.8
+
 type MemorizeProcessData = {
   checkpoint: string,
   session: string
@@ -210,17 +213,15 @@ export class IMMemory extends InstanceModule {
     this.data.raw(checkpoint + ".md").delete()
   }
 
-  attachMemory(memory: Memory) {
+  attachMemory(memory: Memory, extra = "") {
+    if (extra.length != 0) extra = " " + extra
     if (!this.inst.agent.mods.memory) this.initModsData()
     const d = this.inst.agent.mods.memory
     if (d.known.includes(memory.checkpoint)) {
-      return `<memory known cp="${memory.checkpoint}" />`
+      return formatMemoryKnown(memory, extra)
     } else {
       d.known.push(memory.checkpoint)
-      return loadPrompt("modules/memory.i/memory")
-        .replace("${checkpoint}", memory.checkpoint)
-        .replace("${emotion}", memory.emotion)
-        .replace("${abstract}", memory.abstract)
+      return formatMemory(memory, extra)
     }
   }
 
@@ -231,6 +232,8 @@ export class IMMemory extends InstanceModule {
   async recall(query: string) {
     const emotion = this.inst.primary(IMEmotion).current ?? ""
     const result = await this.database.query(query, emotion, Date.now())
+
+    // TODO: tool: recall, detail
   }
 
   async passiveRecall() {
@@ -239,7 +242,23 @@ export class IMMemory extends InstanceModule {
     const emotion = this.inst.primary(IMEmotion).current ?? ""
     const result = await this.database.query(query, emotion, Date.now())
 
-    console.log(result)
+    const p = result.map(([cp, weight]) => [cp, IMMemory.passiveRecallCurve(weight)] as [string, number])
+      .filter(([cp, _]) => !this.isAttached(cp))
+
+    const tempeature = 0 // TODO: recall tempeature
+
+    for (const [cp, probability] of p) {
+      const rand = IMMemory.sampleRecallRandom(tempeature)
+
+      const mem = this.get(cp)
+      if (mem) {
+        if (rand < probability) {
+          const dispatch = new PassiveMemoryTriggerDispatch(mem, this)
+          await this.inst.agent.dispatch(dispatch)
+          this.database.enforce(cp, Date.now())
+        }
+      }
+    }
   }
   
   protected attachMetadata(msg: string) {
@@ -250,6 +269,17 @@ ${msg}`
   private getPrompt() {
     const p = this.inst.primary(IMPrompt)?.of(PROMPT_MEMORY, defaultConfig) ?? defaultConfig
     return p
+  }
+
+  private static passiveRecallCurve(weight: number) {
+    return 1/(1+Math.pow(K / weight, ALPHA))
+  }
+
+  private static sampleRecallRandom(T: number, k = 1): number {
+    const t = Math.max(-1, Math.min(1, T))
+    const theta = Math.exp(-k * Math.abs(t)) // T=0 -> theta=1 -> 退化为均匀
+    const u = Math.random()
+    return t >= 0 ? u ** theta : 1 - (1 - u) ** theta
   }
 
   static cons: (id: string) => IMMemorizeAS
@@ -306,11 +336,15 @@ function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
   return out
 }
 
-export class PassiveMemoryTriggerDispatch implements TriggerDispatch {
-  constructor(public data: string) {}
+class PassiveMemoryTriggerDispatch implements TriggerDispatch {
+  data: string
+
+  constructor(memory: Memory, module: IMMemory) {
+    this.data = module.attachMemory(memory, "passive")
+  }
 
   content(): string {
-    return `<memory.i passive>\n` + this.data + `\n</memory.i>`
+    return this.data
   }
   role(): string {
     return "user"
@@ -318,5 +352,34 @@ export class PassiveMemoryTriggerDispatch implements TriggerDispatch {
   nextRequired(): boolean {
     return false
   }
-  
+}
+
+class MemoryTriggerDispatch implements TriggerDispatch {
+  data: string
+
+  constructor(memory: Memory, module: IMMemory) {
+    this.data = module.attachMemory(memory)
+  }
+
+  content(): string {
+    return this.data
+  }
+  role(): string {
+    return "user"
+  }
+  nextRequired(): boolean {
+    return false
+  }
+}
+
+function formatMemory(memory: Memory, extra = "") {
+  return loadPrompt("modules/memory.i/memory")
+    .replace("${extra}", extra)
+    .replace("${checkpoint}", memory.checkpoint)
+    .replace("${emotion}", memory.emotion)
+    .replace("${abstract}", memory.abstract)
+}
+
+function formatMemoryKnown(memory: Memory, extra = "") {
+  return `<memory${extra} known cp="${memory.checkpoint}" />`
 }
