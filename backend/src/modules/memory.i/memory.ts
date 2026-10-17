@@ -7,7 +7,9 @@ import { loadPrompt } from "../../core/prompt";
 import { SystemRequestTriggerDispatch, TriggerDispatch } from "../../core/trigger";
 import { datetimeidpath } from "../../core/util";
 import { ASMContext, CTX } from "../context.as/context";
+import { IMEmotion } from "../emotion.i/emotion";
 import { IMPrompt } from "../prompt.i/prompt";
+import { extractContext } from "./context";
 import { MemoryDatabase } from "./database";
 
 type MemorizeProcessData = {
@@ -63,6 +65,10 @@ export class IMMemory extends InstanceModule {
     }))
     this._offs.push(this.inst.agent.event.on("resetPre", () => {
       this.initModsData()
+    }))
+
+    this._offs.push(this.inst.agent.event.on("providerMessage", async () => {
+      await this.passiveRecall()
     }))
   }
 
@@ -173,7 +179,7 @@ export class IMMemory extends InstanceModule {
     await agent.resume()
     const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content
 
-    const memRaw = this.attachMetadata(msg)
+    const memRaw = this.attachMetadata(msg as string)
 
     // TODO context clip, RAG, ...
     this.data.raw(data.checkpoint + ".md").save(memRaw)
@@ -183,7 +189,9 @@ export class IMMemory extends InstanceModule {
     this.actives.push(data.checkpoint)
     this.save()
 
-    await this.database.add(parseMemoryMarkdown(data.checkpoint, memRaw))
+    const mem = parseMemoryMarkdown(data.checkpoint, memRaw)
+
+    await this.database.add(mem)
   }
 
   get(checkpoint: string): Memory | null {
@@ -216,6 +224,24 @@ export class IMMemory extends InstanceModule {
     }
   }
 
+  isAttached(checkpoint: string) {
+    return this.inst.agent.mods.memory?.known.includes(checkpoint)
+  }
+
+  async recall(query: string) {
+    const emotion = this.inst.primary(IMEmotion).current ?? ""
+    const result = await this.database.query(query, emotion, Date.now())
+  }
+
+  async passiveRecall() {
+    const query = extractContext(this.inst)
+
+    const emotion = this.inst.primary(IMEmotion).current ?? ""
+    const result = await this.database.query(query, emotion, Date.now())
+
+    console.log(result)
+  }
+  
   protected attachMetadata(msg: string) {
     return `created: ${Date.now()}
 ${msg}`

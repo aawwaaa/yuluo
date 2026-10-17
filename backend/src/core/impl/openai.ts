@@ -25,7 +25,7 @@ export class OpenAIProvider implements ServiceProvider {
     const stream = this.client.chat.completions.stream({
       ...session.providerGetProps(),
       tools: tools.map(a => ({type: "function", function: a} as ChatCompletionFunctionTool)), 
-      messages: session.providerGetMessages(),
+      messages: session.providerGetMessages() as any,
     });
 
     let reasoning_content = "";
@@ -68,8 +68,8 @@ export class OpenAIProvider implements ServiceProvider {
       const result = await stream.finalChatCompletion()
       const choice = result.choices[0] as any
       choice.message.reasoning_content = reasoning_content
-      console.log(result)
-      console.dir(choice.message, { depth: Infinity })
+      // console.log(result)
+      // console.dir(choice.message, { depth: Infinity })
 
       session.providerMessage(choice?.message, choice?.finish_reason as any)
       console.log("Completion finish.")

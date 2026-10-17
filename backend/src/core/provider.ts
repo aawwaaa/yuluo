@@ -26,6 +26,86 @@ export type ProviderProps = {
 }
 export type FinishReason = "stop" | "length" | "content_filter" | "tool_calls" | "insufficient_system_resource"
 
+// ─────────────────────────────────────────────
+// 内容块（Content Part）——多模态输入时使用
+// ─────────────────────────────────────────────
+
+export interface TextContentPart {
+  type: 'text';
+  text: string;
+}
+
+export interface ImageUrlContentPart {
+  type: 'image_url';
+  image_url: {
+    url: string; // http(s) URL 或 base64 data URL，最长 8192 字符
+    detail?: 'low' | 'high' | 'original' | 'auto';
+  };
+}
+
+export interface FileContentPart {
+  type: 'file';
+  file_data?: string; // base64 编码的数据 URL
+  filename?: string;  // 仅与 file_data 一起使用
+}
+
+export type ContentPart = TextContentPart | ImageUrlContentPart | FileContentPart;
+
+// ─────────────────────────────────────────────
+// 各角色消息
+// ─────────────────────────────────────────────
+
+export interface SystemMessage {
+  role: 'system';
+  content: string;
+  name?: string;
+}
+
+export interface UserMessage {
+  role: 'user';
+  content: string | ContentPart[];
+  name?: string;
+}
+
+export interface AssistantMessage {
+  role: 'assistant';
+  content: string | null;
+  name?: string;
+  reasoning_content?: string | null;
+  prefix?: boolean;
+  // 响应中出现的 tool_calls（请求中通常不需要手动构造，除非做多轮工具调用续写）
+  tool_calls?: ToolCall[];
+}
+
+export interface ToolMessage {
+  role: 'tool';
+  content: string | ContentPart[];
+  tool_call_id: string;
+}
+
+// ─────────────────────────────────────────────
+// 工具调用（Tool Call）
+// ─────────────────────────────────────────────
+
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string; // JSON 字符串
+  };
+}
+
+// ─────────────────────────────────────────────
+// 最终联合类型
+// ─────────────────────────────────────────────
+
+export type ProviderMessage =
+  | SystemMessage
+  | UserMessage
+  | AssistantMessage
+  | ToolMessage;
+
 export class ProviderManager {
   app: ServerApp
 

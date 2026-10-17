@@ -3,7 +3,7 @@ import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
 import { AgentSessionModule } from "./module";
-import { FinishReason, ProviderProps, ServiceProvider, StreamToken } from "./provider";
+import { AssistantMessage, FinishReason, ProviderMessage, ProviderProps, ServiceProvider, StreamToken } from "./provider";
 import { transcript } from "./transcript";
 import { TriggerDispatch } from "./trigger";
 
@@ -80,7 +80,7 @@ export class AgentManager {
 }
 
 export type Message<M = any> = {
-  data: any,
+  data: ProviderMessage,
   meta: M
 }
 
@@ -99,7 +99,8 @@ export type AgentSessionBaseEvent = {
   state: [state: string],
   token: [token: StreamToken],
   dispatch: [source: TriggerDispatch, res: { content: string, role: string, prevent: boolean }],
-  appendMessage: [message: Message<any>]
+  appendMessage: [message: Message<any>],
+  providerMessage: [message: Message<any>]
 
   remove: [],
 
@@ -316,9 +317,11 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.context.push(msg)
     this.event.emit("appendMessage", msg)
     this.sync(true)
+    return msg
   }
-  providerMessage(message: any, finish_reason: FinishReason) {
-    this.appendMessage(message)
+  async providerMessage(message: ProviderMessage, finish_reason: FinishReason) {
+    const msg = this.appendMessage(message)
+    await this.event.emit("providerMessage", msg)
     this.abort = null
     this.tokenCache.length = 0
     if (finish_reason == "tool_calls") {
@@ -377,7 +380,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   finishToolCallsWithEmpty() {
     const last = this.context.findLast(a => a.data.role == "assistant")
     if (!last) return
-    const { tool_calls } = last.data
+    const { tool_calls } = last.data as AssistantMessage
     if (tool_calls && tool_calls.length != 0) {
       const meta = last.meta as any
       const dir = meta.tool_calls ??= {}
@@ -403,7 +406,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   private handleToolCall() {
     const last = this.context.findLast(a => a.data.role == "assistant")
     if (!last) return
-    const { tool_calls } = last.data
+    const { tool_calls } = last.data as AssistantMessage
     if (tool_calls && tool_calls.length != 0) {
       const meta = last.meta as any
       const dir = meta.tool_calls ??= {}
@@ -469,7 +472,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   private checkAllToolCallsFinished() {
     const last = this.context.findLast(a => a.data.role == "assistant")
     if (!last) return true
-    const { tool_calls } = last.data
+    const { tool_calls } = last.data as AssistantMessage
     if (!tool_calls || tool_calls.length == 0) return true
     const meta = last.meta as any
     const dir = meta.tool_calls ?? {}

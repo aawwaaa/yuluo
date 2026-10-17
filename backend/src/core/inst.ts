@@ -4,7 +4,7 @@ import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
 import { InstanceModule } from "./module";
-import { FinishReason, ProviderProps } from "./provider";
+import { FinishReason, ProviderMessage, ProviderProps } from "./provider";
 import { simpleTool } from "./tool";
 import { UserMessageTriggerDispatch } from "./trigger";
 
@@ -103,7 +103,7 @@ export class Instance {
   agentReady() {
     this.agent.instance = this
     this.agent.event.on("reset", () => {
-      this.agent.tools.push(this.manager.sayTool, this.manager.innerTool)
+      this.agent.tools.push(this.manager.toolSay, this.manager.toolInner)
       this.agentInited = true
       this.save()
     })
@@ -184,9 +184,9 @@ export class InstanceAgentSession extends AgentSession<InstanceAgentSessionPersi
     })
   }
 
-  providerMessage(message: any, finish_reason: FinishReason) {
+  async providerMessage(message: ProviderMessage, finish_reason: FinishReason) {
     if (this.stop && finish_reason == "stop") message.content = this.stop
-    super.providerMessage(message, finish_reason)
+    await super.providerMessage(message, finish_reason)
     this.toolsRequired = false
   }
 
@@ -216,8 +216,8 @@ export class InstanceManager {
   type: (id: string) => InstanceAgentSession
   insts: Map<string, Instance> = new Map()
 
-  sayTool!: string
-  innerTool!: string
+  toolSay!: string
+  toolInner!: string
 
   event = new EventBus<{
     instCreate: [Instance],
@@ -281,7 +281,7 @@ export class InstanceManager {
   }
 
   registerTool() {
-    this.sayTool = this.app.tool.register(simpleTool<{
+    this.toolSay = this.app.tool.register(simpleTool<{
       words: string
     }>({
       name: "inst_say",
@@ -300,7 +300,7 @@ export class InstanceManager {
       return ""
     }))
 
-    this.innerTool = this.app.tool.register(simpleTool<{
+    this.toolInner = this.app.tool.register(simpleTool<{
       words: string
     }>({
       name: "inst_inner",
