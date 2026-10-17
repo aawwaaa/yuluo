@@ -15,12 +15,16 @@ import { MemoryDatabase, type MemoryDatabaseConfig } from "./database";
 /** Tunable parameters of the passive recall curve. */
 export type IMMemoryConfig = {
   k: number
-  alpha: number
+  alpha: number,
+
+  maxActives: number
 }
 
 const DEFAULT_CONFIG: IMMemoryConfig = {
   k: 3.7,
-  alpha: 5.8
+  alpha: 5.8,
+
+  maxActives: 3
 }
 
 /** Accepted by `config`: `database` is forwarded, the curve fields are stored. */
@@ -33,13 +37,25 @@ type MemorizeProcessData = {
   session: string
 }
 
-const defaultPromptConfig = {
-  alter: "modules/memory.i/alter",
-  template: "modules/memory.i/template",
-  value: loadPrompt("modules/memory.i/default")
+type CompactProcessData = {
+  session: string
 }
 
+const defaultMemoryPromptConfig = {
+  alter: "modules/memory.i/memory/alter",
+  template: "modules/memory.i/memory/template",
+  value: loadPrompt("modules/memory.i/memory/default")
+}
+
+const defaultCompactPromptConfig = {
+  alter: "modules/memory.i/compact/alter",
+  template: "modules/memory.i/compact/template",
+  value: loadPrompt("modules/memory.i/compact/default")
+}
+
+
 export const PROMPT_MEMORY = "memory"
+export const PROMPT_COMPACT = "compact"
 
 export type Memory = {
   checkpoint: string,
@@ -56,7 +72,8 @@ export class IMMemory extends InstanceModule {
     checkpoint: string,
     proceedingMemorize: [string, MemorizeProcessData][],
     actives: string[],
-    config: IMMemoryConfig
+    config: IMMemoryConfig,
+    proceedingCompact: CompactProcessData | null
   }>
 
   private _offs: (() => void)[] = []
@@ -65,6 +82,8 @@ export class IMMemory extends InstanceModule {
   actives: string[] = []
 
   proceedingMemorize: Record<string, {data: MemorizeProcessData, promise: Promise<void>}> = {}
+  proceedingCompactData: CompactProcessData | null = null
+  proceedingCompactPromise: Promise<void> | null = null
 
   context?: ASMContext
 
@@ -111,7 +130,8 @@ export class IMMemory extends InstanceModule {
       checkpoint: datetimeidpath(),
       proceedingMemorize: [],
       actives: [],
-      config: { ...DEFAULT_CONFIG }
+      config: { ...DEFAULT_CONFIG },
+      proceedingCompact: null
     })
     this.checkpoint = d.checkpoint
     this.actives = d.actives
@@ -119,6 +139,7 @@ export class IMMemory extends InstanceModule {
     this.proceedingMemorize = Object.fromEntries(d.proceedingMemorize.map(([k, v]) => ([k, {
       data: v, promise: this.resumeMemorize(v)
     }])))
+    this.proceedingCompactData = d.proceedingCompact
   }
 
   save(): void {
@@ -128,7 +149,8 @@ export class IMMemory extends InstanceModule {
       checkpoint: this.checkpoint,
       actives: this.actives,
       proceedingMemorize: Object.entries(this.proceedingMemorize).map(a => [a[0], a[1].data]),
-      config: this.configData
+      config: this.configData,
+      proceedingCompact: this.proceedingCompactData
     })
   }
 
@@ -173,25 +195,34 @@ export class IMMemory extends InstanceModule {
     if (this.context) this.context.label(checkpoint)
   }
 
-  defaultPrompt(cfg: Partial<typeof defaultPromptConfig> = defaultPromptConfig) {
+  defaultPromptMemory(cfg: Partial<typeof defaultMemoryPromptConfig> = defaultMemoryPromptConfig) {
     const prompt = this.inst.primary(IMPrompt)
     if (!prompt) throw new Error("Required IMPrompt but found nothing.")
     prompt.default(PROMPT_MEMORY, {
-      ...defaultPromptConfig, ...cfg
+      ...defaultMemoryPromptConfig, ...cfg
+    })
+  }
+
+  defaultPromptCompact(cfg: Partial<typeof defaultCompactPromptConfig> = defaultCompactPromptConfig) {
+    const prompt = this.inst.primary(IMPrompt)
+    if (!prompt) throw new Error("Required IMPrompt but found nothing.")
+    prompt.default(PROMPT_COMPACT, {
+      ...defaultCompactPromptConfig, ...cfg
     })
   }
 
   memorize() {
     const checkpoint = datetimeidpath()
+    this.setCheckpoint(checkpoint)
     const id = this.inst.namespace() + "memory/" + checkpoint
-    const agent = IMMemory.cons(id)
+    const agent = IMMemory.memorizeCons(id)
     this.inst.agent.copyTo(agent)
-    const prompt = this.getPrompt()
+    const prompt = this.getMemoryPrompt()
     agent.finishToolCallsWithEmpty()
     agent.toolChoices = "none"
     agent.props.thinking = { type: "enabled" }
     agent.dispatch(new SystemRequestTriggerDispatch(
-      "memorize",
+      "memory",
       loadPrompt(prompt.template!)
         .replace("${checkpoint}", this.checkpoint)
         .replace("${prompt}", prompt.value)
@@ -216,17 +247,75 @@ export class IMMemory extends InstanceModule {
 
     const memRaw = this.attachMetadata(msg as string)
 
-    // TODO context clip, RAG, ...
     this.data.raw(data.checkpoint + ".md").save(memRaw)
 
     delete this.proceedingMemorize[data.checkpoint]
-    this.setCheckpoint(data.checkpoint)
     this.actives.push(data.checkpoint)
     this.save()
 
     const mem = parseMemoryMarkdown(data.checkpoint, memRaw)
+    // TODO context clip, ...
+    // FIXME: current impl: clear context
+
+    const emotion = this.inst.primary(IMEmotion)
+
+    if (emotion) emotion.update(mem.emotion)
 
     await this.database.add(mem)
+
+    const msgs = this.context?.filter(s => this.context!.after(data.checkpoint, s)) ?? []
+    await this.inst.agent.reset()
+
+    for (const msg of msgs) this.inst.agent.appendMessage(msg.data)
+  }
+
+  async compact() {
+    if (this.proceedingCompactPromise)
+      return await this.proceedingCompactPromise
+    let res: () => void = () => {}
+    this.proceedingCompactPromise = new Promise(r => res = r)
+    if (!this.proceedingCompactData) {
+      const id = this.inst.namespace() + "memory/" + datetimeidpath() + "-compact"
+      const agent = IMMemory.compactCons(id)
+      this.inst.agent.copyTo(agent)
+      const prompt = this.getCompactPrompt()
+      agent.finishToolCallsWithEmpty()
+      agent.toolChoices = "none"
+      agent.props.thinking = { type: "enabled" }
+      await agent.dispatch(new SystemRequestTriggerDispatch(
+        "compact",
+        loadPrompt(prompt.template!)
+          .replace("${maxActives}", this.configData.maxActives.toString())
+          .replace("${prompt}", prompt.value)
+        ))
+      this.proceedingCompactData = {
+        session: agent.id
+      } as CompactProcessData
+      this.save()
+    }
+
+    const agent = this.inst.manager.app.agent.load(this.proceedingCompactData.session)
+    await agent.resume()
+    const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content as string
+
+    const result = parseCompactMarkdown(msg)
+    
+    const emotion = this.inst.primary(IMEmotion)
+    if (emotion) emotion.update(result.emotion)
+
+    if (result.actives.length > this.configData.maxActives)
+      result.actives.length = this.configData.maxActives
+    
+    this.actives = result.actives
+
+    if (this.context?.isClean())
+      await this.inst.agent.reset()
+    
+    this.proceedingCompactData = null
+    this.save()
+
+    res()
+    this.proceedingCompactPromise = null
   }
 
   get(checkpoint: string): Memory | null {
@@ -298,8 +387,12 @@ export class IMMemory extends InstanceModule {
 ${msg}`
   }
 
-  private getPrompt() {
-    const p = this.inst.primary(IMPrompt)?.of(PROMPT_MEMORY, defaultPromptConfig) ?? defaultPromptConfig
+  private getMemoryPrompt() {
+    const p = this.inst.primary(IMPrompt)?.of(PROMPT_MEMORY, defaultMemoryPromptConfig) ?? defaultMemoryPromptConfig
+    return p
+  }
+  private getCompactPrompt() {
+    const p = this.inst.primary(IMPrompt)?.of(PROMPT_COMPACT, defaultCompactPromptConfig) ?? defaultCompactPromptConfig
     return p
   }
 
@@ -315,18 +408,25 @@ ${msg}`
     return t >= 0 ? u ** theta : 1 - (1 - u) ** theta
   }
 
-  static cons: (id: string) => IMMemorizeAS
+  static memorizeCons: (id: string) => IMMemorizeAS
+  static compactCons: (id: string) => IMCompactAS
   
   static register(app: ServerApp) {
     InstanceModule.registry.set("memory", IMMemory)
 
-    IMMemory.cons = app.agent.register("memorize_as", IMMemorizeAS)
+    IMMemory.memorizeCons = app.agent.register("memorize_as", IMMemorizeAS)
+    IMMemory.compactCons = app.agent.register("compact_as", IMCompactAS)
   }
 }
 
 class IMMemorizeAS extends AgentSession {
   type(): string {
     return "memorize_as"
+  }
+}
+class IMCompactAS extends AgentSession {
+  type(): string {
+    return "compact_as"
   }
 }
 
@@ -366,6 +466,35 @@ function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
   }
   out.abstract = out.abstract.trim()
   out.detail = out.detail.trim()
+  return out
+}
+function parseCompactMarkdown(data: string) {
+  const out = {
+    emotion: "",
+    actives: [] as string[]
+  }
+  let current = ""
+  for (const l of data.split("\n")){
+    if (l == "```") continue
+    if (l == "# Reflection"){
+      current = "reflection"
+      continue
+    }
+    if (current == "reflection" && l.startsWith("* ")){
+      out.emotion = l.slice(2)
+      continue
+    }
+    if (l == "# Actives"){
+      current = "actives"
+      continue
+    }
+    if (current == "actives") {
+      const checkpoint = l.startsWith("- ")? l.slice(2): l
+      out.actives.push(checkpoint)
+      continue
+    }
+    (out as any)[current] += l + "\n"
+  }
   return out
 }
 

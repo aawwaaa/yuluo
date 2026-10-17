@@ -1,8 +1,9 @@
 import { AgentSession, Message } from "../../core/agent";
 import { ServerApp } from "../../core/app";
 import { AgentSessionModule } from "../../core/module";
+import { ProviderMessage } from "../../core/provider";
 
-export type ContextInjector = (s: AgentSession) => object[] // raw message(without metadata)
+export type ContextInjector = (s: AgentSession) => ProviderMessage[] // raw message(without metadata)
 
 const CONTEXT = "$ctx"
 
@@ -67,14 +68,15 @@ export class ASMContext extends AgentSessionModule<Persist> {
   label(segment: string) {
     this.currentSegment = segment
     this.segments.push(segment)
+    if (this.isClean()) return
     for (const m of this.session.context.slice(Math.max(0, 
       this.session.context.findLastIndex(a => a.data.role == "user")
     ))) (m.meta as any).segment = segment
   }
 
-  after(segment: string, q: string) {
+  after(segment: string, query: string) {
     const is = this.segments.indexOf(segment)
-    const qs = this.segments.indexOf(q)
+    const qs = this.segments.indexOf(query)
     return qs >= is
   }
 
@@ -85,6 +87,10 @@ export class ASMContext extends AgentSessionModule<Persist> {
   since(msg: Message<any> | undefined) {
     if (!msg) return this.session.context.concat()
     return this.session.context.slice(this.session.context.indexOf(msg))
+  }
+
+  isClean() {
+    return this.session.context.findIndex(a => (a.meta as any).segment != CONTEXT) === -1
   }
 
   save(): Persist {

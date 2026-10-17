@@ -162,7 +162,7 @@ export class IMPrompt extends InstanceModule {
         if (!p) throw new Error("Prompt named " + id + " not found.")
         const agent = s.instance.manager.app.agent.load(sid)
         await agent.resume()
-        const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content
+        const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content as string
         m.alter(id, {
           ...p,
           value: msg

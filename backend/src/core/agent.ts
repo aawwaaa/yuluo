@@ -308,7 +308,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     return {} as any
   }
   
-  appendMessage(message: any, meta: any = {}) {
+  appendMessage(message: ProviderMessage, meta: any = {}) {
     transcript(this, message)
     const msg = {
       data: message,
