@@ -10,17 +10,30 @@ import { ASMContext, CTX } from "../context.as/context";
 import { IMEmotion } from "../emotion.i/emotion";
 import { IMPrompt } from "../prompt.i/prompt";
 import { extractContext } from "./context";
-import { MemoryDatabase } from "./database";
+import { MemoryDatabase, type MemoryDatabaseConfig } from "./database";
 
-const K = 3.7
-const ALPHA = 5.8
+/** Tunable parameters of the passive recall curve. */
+export type IMMemoryConfig = {
+  k: number
+  alpha: number
+}
+
+const DEFAULT_CONFIG: IMMemoryConfig = {
+  k: 3.7,
+  alpha: 5.8
+}
+
+/** Accepted by `config`: `database` is forwarded, the curve fields are stored. */
+export type MemoryModuleConfigPatch = Partial<IMMemoryConfig> & {
+  database?: Partial<MemoryDatabaseConfig>
+}
 
 type MemorizeProcessData = {
   checkpoint: string,
   session: string
 }
 
-const defaultConfig = {
+const defaultPromptConfig = {
   alter: "modules/memory.i/alter",
   template: "modules/memory.i/template",
   value: loadPrompt("modules/memory.i/default")
@@ -42,7 +55,8 @@ export class IMMemory extends InstanceModule {
   moduleData: DataFileHandle<{
     checkpoint: string,
     proceedingMemorize: [string, MemorizeProcessData][],
-    actives: string[]
+    actives: string[],
+    config: IMMemoryConfig
   }>
 
   private _offs: (() => void)[] = []
@@ -56,11 +70,15 @@ export class IMMemory extends InstanceModule {
 
   database: MemoryDatabase
 
+  /** Passive recall curve parameters, restored by `load` and persisted by `config`/`save`. */
+  configData: IMMemoryConfig
+
   constructor(protected inst: Instance, public id: string) {
     super(inst, id)
     this.data = inst.data.child(id)
     this.moduleData = this.data.file("_module")
     this.database = new MemoryDatabase(this.data.child("_database"))
+    this.configData = { ...DEFAULT_CONFIG }
 
     this._offs.push(this.inst.agent.event.on("reset", () => {
       const checkpoint = datetimeidpath()
@@ -92,10 +110,12 @@ export class IMMemory extends InstanceModule {
     const d = this.moduleData.load({
       checkpoint: datetimeidpath(),
       proceedingMemorize: [],
-      actives: []
+      actives: [],
+      config: { ...DEFAULT_CONFIG }
     })
     this.checkpoint = d.checkpoint
     this.actives = d.actives
+    this.configData = { ...DEFAULT_CONFIG, ...d.config }
     this.proceedingMemorize = Object.fromEntries(d.proceedingMemorize.map(([k, v]) => ([k, {
       data: v, promise: this.resumeMemorize(v)
     }])))
@@ -107,8 +127,20 @@ export class IMMemory extends InstanceModule {
     this.moduleData.save({
       checkpoint: this.checkpoint,
       actives: this.actives,
-      proceedingMemorize: Object.entries(this.proceedingMemorize).map(a => [a[0], a[1].data])
+      proceedingMemorize: Object.entries(this.proceedingMemorize).map(a => [a[0], a[1].data]),
+      config: this.configData
     })
+  }
+
+  /**
+   * Merges `partial` into `configData` and persists it. A `database` field is
+   * passed through to the underlying `MemoryDatabase` instead of being stored.
+   */
+  config(partial: MemoryModuleConfigPatch): void {
+    const { database, ...curve } = partial
+    Object.assign(this.configData, curve)
+    if (database) this.database.config(database)
+    this.save()
   }
 
   type(): string {
@@ -141,11 +173,11 @@ export class IMMemory extends InstanceModule {
     if (this.context) this.context.label(checkpoint)
   }
 
-  defaultPrompt(cfg: Partial<typeof defaultConfig> = defaultConfig) {
+  defaultPrompt(cfg: Partial<typeof defaultPromptConfig> = defaultPromptConfig) {
     const prompt = this.inst.primary(IMPrompt)
     if (!prompt) throw new Error("Required IMPrompt but found nothing.")
     prompt.default(PROMPT_MEMORY, {
-      ...defaultConfig, ...cfg
+      ...defaultPromptConfig, ...cfg
     })
   }
 
@@ -242,7 +274,7 @@ export class IMMemory extends InstanceModule {
     const emotion = this.inst.primary(IMEmotion).current ?? ""
     const result = await this.database.query(query, emotion, Date.now())
 
-    const p = result.map(([cp, weight]) => [cp, IMMemory.passiveRecallCurve(weight)] as [string, number])
+    const p = result.map(([cp, weight]) => [cp, this.passiveRecallCurve(weight)] as [string, number])
       .filter(([cp, _]) => !this.isAttached(cp))
 
     const tempeature = 0 // TODO: recall tempeature
@@ -267,12 +299,13 @@ ${msg}`
   }
 
   private getPrompt() {
-    const p = this.inst.primary(IMPrompt)?.of(PROMPT_MEMORY, defaultConfig) ?? defaultConfig
+    const p = this.inst.primary(IMPrompt)?.of(PROMPT_MEMORY, defaultPromptConfig) ?? defaultPromptConfig
     return p
   }
 
-  private static passiveRecallCurve(weight: number) {
-    return 1/(1+Math.pow(K / weight, ALPHA))
+  private passiveRecallCurve(weight: number) {
+    const c = this.configData
+    return 1/(1+Math.pow(c.k / weight, c.alpha))
   }
 
   private static sampleRecallRandom(T: number, k = 1): number {
