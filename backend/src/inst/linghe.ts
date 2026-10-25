@@ -28,7 +28,7 @@ function instConf(inst: Instance) {
     .default("茫然，一丝迷茫，好奇，些许期待，不知道原因的激动")
   inst.primary(IMMemory)
     .config({
-      k: 8,
+      k: 17.1,
       alpha: 4.1
     })
   inst.primary(IMMemory)

@@ -1,9 +1,10 @@
-import { AgentSession } from "../../core/agent";
+import { AgentSession, Message } from "../../core/agent";
 import { ServerApp } from "../../core/app";
 import { DataFileHandle, DataHandle } from "../../core/data";
 import { Instance } from "../../core/inst";
 import { InstanceModule } from "../../core/module";
 import { loadPrompt } from "../../core/prompt";
+import { ProviderMessage } from "../../core/provider";
 import { SystemRequestTriggerDispatch, TriggerDispatch } from "../../core/trigger";
 import { datetimeidpath } from "../../core/util";
 import { AgentJobData, AgentJobFactory, InstanceForkOutputCaptureJob } from "../../util/job";
@@ -14,6 +15,8 @@ import { PromptConfig, PromptDef, promptDef } from "../prompt.i/util";
 import { extractContext } from "./context";
 import { MemoryDatabase, type MemoryDatabaseConfig } from "./database";
 
+const KEEP_GATE = 10_000 // tokens(estimated)
+
 /** Tunable parameters of the passive recall curve. */
 export type IMMemoryConfig = {
   k: number
@@ -23,7 +26,7 @@ export type IMMemoryConfig = {
 }
 
 const DEFAULT_CONFIG: IMMemoryConfig = {
-  k: 8,
+  k: 17.1,
   alpha: 4.1,
 
   maxActives: 3
@@ -49,7 +52,8 @@ export type Memory = {
   abstract: string,
   emotion: string,
   detail: string,
-  keep: string
+  keep: string,
+  compact: string
 }
 
 export class IMMemory extends InstanceModule {
@@ -286,6 +290,68 @@ ${msg}`
     return job
   }
 
+  async postMemorize(msg: string, job: MemorizeJob) {
+    const memRaw = this.attachMetadata(msg as string)
+
+    const checkpoint = job.data.checkpoint
+
+    this.data.raw(checkpoint + ".md").save(memRaw)
+
+    delete this.proceedingMemorize[checkpoint]
+    this.actives.push(checkpoint)
+    this.save()
+
+    const mem = parseMemoryMarkdown(checkpoint, memRaw)
+    // TODO context clip, ...
+    // FIXME: current impl: clear context
+
+    const emotion = this.inst.primary(IMEmotion)
+
+    if (emotion) emotion.update(mem.emotion)
+
+    await this.database.add(mem)
+
+    const total = this.context?.pull() ?? [];
+
+    const cut = mem.keep == "new"? this.checkpoint: mem.keep
+
+    const msgs = this.context?.filter(s => this.context!.after(cut, s)) ?? []
+    await this.inst.agent.reset()
+
+    const strategy = keepStrategy(total, msgs)
+    console.log("Strategy: ", strategy)
+
+    switch (strategy) {
+      case "reset":
+        await this.inst.agent.reset()
+
+        this.inst.agent.appendMessage({
+          role: "assistant",
+          content: formatCompact(mem.compact)
+        })
+
+        break
+      case "keep":
+        await this.inst.agent.reset()
+
+        this.inst.agent.appendMessage({
+          role: "assistant",
+          content: formatCompact(mem.compact)
+        })
+
+        for (const msg of msgs) this.inst.agent.appendMessage(msg.data, msg.meta)
+        break
+      case "no-op":
+
+        this.inst.agent.appendMessage({
+          role: "assistant",
+          content: formatCompact(mem.compact)
+        })
+
+        break
+    }
+  }
+
   static compactJob: AgentJobFactory<CompactJob>
 
   async compact() {
@@ -298,6 +364,24 @@ ${msg}`
       "compact", {})
     this.save()
     return this.proceedingCompact.resume(this)
+  }
+
+  async postCompact(msg: string) {
+    const result = parseCompactMarkdown(msg)
+    
+    const emotion = this.inst.primary(IMEmotion)
+    if (emotion) emotion.update(result.emotion)
+
+    if (result.actives.length > this.configData.maxActives)
+      result.actives.length = this.configData.maxActives
+    
+    this.actives = result.actives
+
+    if (this.context?.isClean())
+      await this.inst.agent.reset()
+    
+    this.proceedingCompact = null
+    this.save()
   }
   
   static register(app: ServerApp) {
@@ -312,30 +396,7 @@ ${msg}`
       namespace: "memory",
       source: "memorize",
       post: async (msg, job, m) => {
-        const memRaw = m.attachMetadata(msg as string)
-
-        const checkpoint = job.data.checkpoint
-
-        m.data.raw(checkpoint + ".md").save(memRaw)
-
-        delete m.proceedingMemorize[checkpoint]
-        m.actives.push(checkpoint)
-        m.save()
-
-        const mem = parseMemoryMarkdown(checkpoint, memRaw)
-        // TODO context clip, ...
-        // FIXME: current impl: clear context
-
-        const emotion = m.inst.primary(IMEmotion)
-
-        if (emotion) emotion.update(mem.emotion)
-
-        await m.database.add(mem)
-
-        const msgs = m.context?.filter(s => m.context!.after(m.checkpoint, s)) ?? []
-        await m.inst.agent.reset()
-
-        for (const msg of msgs) m.inst.agent.appendMessage(msg.data, msg.meta)
+        await m.postMemorize(msg, job)
       }
     })
     this.compactJob = new AgentJobFactory(InstanceForkOutputCaptureJob, {
@@ -344,21 +405,7 @@ ${msg}`
       namespace: "memory",
       source: "compact",
       post: async (msg, _, m) => {
-        const result = parseCompactMarkdown(msg)
-        
-        const emotion = m.inst.primary(IMEmotion)
-        if (emotion) emotion.update(result.emotion)
-
-        if (result.actives.length > m.configData.maxActives)
-          result.actives.length = m.configData.maxActives
-        
-        m.actives = result.actives
-
-        if (m.context?.isClean())
-          await m.inst.agent.reset()
-        
-        m.proceedingCompact = null
-        m.save()
+        await m.postCompact(msg)
       },
     })
   }
@@ -382,7 +429,8 @@ function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
     abstract: "",
     emotion: "",
     detail: "",
-    keep: ""
+    keep: "",
+    compact: ""
   }
 
   let current = ""
@@ -407,10 +455,15 @@ function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
       out.keep = l.slice(l.indexOf(": ") + ": ".length)
       continue
     }
+    if (l == "# Compact"){
+      current = "compact"
+      continue
+    }
     (out as any)[current] += l + "\n"
   }
   out.abstract = out.abstract.trim()
   out.detail = out.detail.trim()
+  out.compact = out.compact.trim()
   return out
 }
 function parseCompactMarkdown(data: string) {
@@ -489,4 +542,27 @@ function formatMemory(memory: Memory, extra = "") {
 
 function formatMemoryKnown(memory: Memory, extra = "") {
   return `<memory${extra} known cp="${memory.checkpoint}" />`
+}
+
+function formatCompact(data: string) {
+  return loadPrompt("modules/memory.i/compact")
+    .replace("${data}", data)
+}
+
+function estimateTokens(str: string) {
+  // 粗略估算，不依赖 tokenizer
+  const cjk = (str.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length
+  const rest = str.length - cjk
+  return cjk * 1 + rest * 0.25   // CJK 1 token/字；ASCII 约 4 字符/token
+}
+
+function keepStrategy(total: ProviderMessage[], msgs: Message<any>[]): "reset" | "keep" | "no-op" {
+  const totalCount = estimateTokens(JSON.stringify(total))
+  const keepCount = estimateTokens(JSON.stringify(msgs.map(a => a.data)))
+
+  console.log("total", totalCount, "keep", keepCount)
+
+  if (totalCount < KEEP_GATE) return "no-op"
+  if (keepCount < KEEP_GATE) return "keep"
+  return "reset"
 }

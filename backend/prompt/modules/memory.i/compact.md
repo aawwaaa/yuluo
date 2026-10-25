@@ -1,0 +1,3 @@
+<compact>
+${data}
+</compact>
