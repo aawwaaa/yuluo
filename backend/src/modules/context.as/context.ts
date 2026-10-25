@@ -79,16 +79,7 @@ export class ASMContext extends AgentSessionModule<Persist> {
     const qs = this.segments.indexOf(query)
     return qs >= is
   }
-
-  last(role: string) {
-    return this.session.context.findLast(a => a.data.role == role)
-  }
-
-  since(msg: Message<any> | undefined) {
-    if (!msg) return this.session.context.concat()
-    return this.session.context.slice(this.session.context.indexOf(msg))
-  }
-
+  
   isClean() {
     return this.session.context.findIndex(a => (a.meta as any).segment != CONTEXT) === -1
   }

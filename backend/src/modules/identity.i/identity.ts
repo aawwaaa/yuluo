@@ -1,30 +1,33 @@
 import { ServerApp } from "../../core/app";
+import { Instance } from "../../core/inst";
 import { InstanceModule } from "../../core/module";
 import { loadPrompt } from "../../core/prompt";
+import { AssistantMessage } from "../../core/provider";
 import { ASMContext, ContextInjector, CTX } from "../context.as/context";
-import { IMPrompt } from "../prompt.i/prompt";
+import { promptDef, PromptDef } from "../prompt.i/util";
 
 const defaultConfig = {
   alter: "modules/identity.i/alter",
   template: "modules/identity.i/template",
-  role: "assistant"
+  value: "",
+  role: "assistant",
 }
 
 export const PROMPT_IDENTITY = "identity"
 
 export class IMIdentity extends InstanceModule {
+  prompt: PromptDef<typeof defaultConfig>
+
+  constructor(protected inst: Instance, public id: string) {
+    super(inst, id)
+
+    this.prompt = promptDef(inst, PROMPT_IDENTITY, defaultConfig)
+  }
+
   _injector?: ContextInjector
 
   type(): string {
     return "identity"
-  }
-
-  default(value: string, cfg: Partial<typeof defaultConfig> = defaultConfig) {
-    const prompt = this.inst.primary(IMPrompt)
-    if (!prompt) throw new Error("Required IMPrompt but found nothing.")
-    prompt.default(PROMPT_IDENTITY, {
-      value, ...defaultConfig, ...cfg
-    })
   }
 
   inject(): this {
@@ -33,15 +36,13 @@ export class IMIdentity extends InstanceModule {
     const context = this.inst.agent.primary(ASMContext)
     if (!context) throw new Error("Required ASMContext but found nothing.")
     context.add(() => {
-      const prompt = this.inst.primary(IMPrompt)
-      if (!prompt) return []
-      const identity = prompt.ofOrNull(PROMPT_IDENTITY)
+      const identity = this.prompt.get()
       if (!identity) return []
       return [{
         role: identity.role ?? "assistant",
         content: loadPrompt(identity.template ?? defaultConfig.template)
           .replace("${prompt}", identity.value)
-      }]
+      } as AssistantMessage]
     }, CTX.mutable + 10)
 
     return this

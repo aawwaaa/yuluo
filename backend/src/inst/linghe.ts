@@ -5,7 +5,7 @@ import { ServiceProvider } from "../core/provider"
 import { ASMContext, CTX } from "../modules/context.as/context"
 import { IMEmotion } from "../modules/emotion.i/emotion"
 import { IMIdentity } from "../modules/identity.i/identity"
-import { IMMemory, PROMPT_MEMORY } from "../modules/memory.i/memory"
+import { IMMemory } from "../modules/memory.i/memory"
 import { IMPrompt } from "../modules/prompt.i/prompt"
 
 function instConf(inst: Instance) {
@@ -21,11 +21,18 @@ function instConf(inst: Instance) {
   })
   inst.primary(IMPrompt)
   inst.primary(IMIdentity)
-    .default(loadPrompt("inst/" + id + "/default/identity"), {})
+    .prompt.default({
+      value: loadPrompt("inst/" + id + "/default/identity")
+    })
   inst.primary(IMEmotion)
     .default("茫然，一丝迷茫，好奇，些许期待，不知道原因的激动")
   inst.primary(IMMemory)
-    .defaultPromptMemory({
+    .config({
+      k: 8,
+      alpha: 4.1
+    })
+  inst.primary(IMMemory)
+    .promptMemory.default({
       value: loadPrompt("inst/" + id + "/default/memory")
     })
 

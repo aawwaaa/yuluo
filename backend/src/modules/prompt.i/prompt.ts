@@ -2,12 +2,14 @@ import { AgentSession } from "../../core/agent"
 import { ServerApp } from "../../core/app"
 import { DataFileHandle, DataHandle } from "../../core/data"
 import { EventBus } from "../../core/event"
-import { ensureInstanceAgentSession, Instance } from "../../core/inst"
+import { ensureInstanceAgentSession, Instance, InstanceAgentSession } from "../../core/inst"
 import { InstanceModule } from "../../core/module"
 import { loadPrompt } from "../../core/prompt"
 import { Tool } from "../../core/tool"
 import { SystemRequestTriggerDispatch } from "../../core/trigger"
 import { datetimeid } from "../../core/util"
+import { AgentJob, AgentJobData, AgentJobEnv, AgentJobFactory, InstanceForkOutputCaptureJob, prepareAndDispatchWithSystem } from "../../util/job"
+import { loadMarkdown, saveMarkdown } from "../../util/markdown"
 import { ASMContext, CTX } from "../context.as/context"
 
 export type PromptData = {
@@ -119,6 +121,13 @@ export class IMPrompt extends InstanceModule {
     InstanceModule.registry.set("prompt", IMPrompt)
 
     const cons = app.agent.register("prompt_as", IMPromptInfluenceAS)
+    const factory = new AgentJobFactory(InstanceForkOutputCaptureJob<IMPromptInfluenceAS>, {
+      manager: app.agent,
+      cons,
+      namespace: "prompt",
+      source: "prompt_influence",
+      post: async s => s
+    })
 
     IMPrompt.toolInfluence = app.tool.register({
       description: () => ({
@@ -144,57 +153,28 @@ export class IMPrompt extends InstanceModule {
         if (!m) throw new Error("No module prompt.i found.")
         const p = m.ofOrNull(id)
         if (!p) throw new Error("Prompt named " + id + " not found.")
-        const agent = cons(s.instance.namespace() + "prompt/" + datetimeid() + "." + id)
-        s.copyTo(agent)
-        agent.finishToolCallsWithEmpty()
-        agent.toolChoices = "none"
-        agent.props.thinking = { type: "enabled" }
-        agent.dispatch(new SystemRequestTriggerDispatch(
-          "prompt_influence",
-          loadPrompt(p.alter ?? "modules/prompt.i/alter").replace("${prompt}", p.value)))
-        return agent.id
+        const j = factory.create(s,
+          loadPrompt(p.alter ?? "modules/prompt.i/alter")
+            .replace("${prompt}", p.value),
+          id)
+        return j.save()
       },
-      resume: async (s, {id}, sid) => {
+      resume: async (s, {id}, data) => {
         ensureInstanceAgentSession(s)
         const m = s.instance.primary(IMPrompt)
         if (!m) throw new Error("No module prompt.i found.")
         const p = m.ofOrNull(id)
         if (!p) throw new Error("Prompt named " + id + " not found.")
-        const agent = s.instance.manager.app.agent.load(sid)
-        await agent.resume()
-        const msg = agent.context.findLast(m => m.data.role == "assistant")?.data.content as string
+        const j = factory.load(data)!
         m.alter(id, {
           ...p,
-          value: msg
+          value: await j.resume()
         })
         return "Finish."
       },
       result: (_1, _2, _3, ret) => ret
-    } as Tool<{id: string, delta: string}, string, string>)
+    } as Tool<{id: string, delta: string}, AgentJobData, string>)
   }
-  
-}
-
-function loadMarkdown(md: string): {d: string, meta: any} {
-  const meta: any = {}
-  const lines = md.split("\n")
-  let l
-  while (l = lines.shift()) {
-    if (l == "---") break
-    const [n, ...d] = l.split(": ")
-    meta[n] = JSON.parse(d.join(": "))
-  }
-  return {d: lines.join("\n"), meta}
-}
-
-function saveMarkdown(d: string, meta: any) {
-  const out = []
-  for (const k in meta) {
-    if (typeof(meta[k]) == "undefined") continue
-    out.push(k + ": " + JSON.stringify(meta[k]))
-  }
-  out.push("---", d)
-  return out.join("\n")
 }
 
 class IMPromptInfluenceAS extends AgentSession {

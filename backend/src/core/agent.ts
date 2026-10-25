@@ -279,6 +279,8 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       this.abort = this.provider.completion(this)
     if (this.state == "tool_call")
       this.handleToolCall()
+    if (this.state == "idle")
+      this._fin()
     this.triggerSave()
 
     return this._promise
@@ -390,6 +392,15 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
         this.completeToolCall(id, "", dir)
       }
     }
+  }
+
+  last(role: string) {
+    return this.context.findLast(a => a.data.role == role)
+  }
+
+  since(msg: Message<any> | undefined) {
+    if (!msg) return this.context.concat()
+    return this.context.slice(this.context.indexOf(msg))
   }
 
   private _begin() {

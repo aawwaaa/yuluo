@@ -1,13 +1,10 @@
 import { Instance } from "../../core/inst";
 import { AssistantMessage } from "../../core/provider";
-import { ASMContext } from "../context.as/context";
 
 export function extractContext(inst: Instance) {
-  const ctx = inst.agent.primary(ASMContext)
-
   const output: string[] = []
 
-  const user = ctx.last("user")
+  const user = inst.agent.last("user")
   if (user) {
     const content = user.data.content as string
     const extract = content.match(/>([\s\S]*)</)
@@ -15,7 +12,7 @@ export function extractContext(inst: Instance) {
     output.push("")
   }
 
-  for (const message of ctx.since(user)) {
+  for (const message of inst.agent.since(user)) {
     if (message.data.role != "assistant") continue
     const msg = message.data as AssistantMessage
     if (inst.agent.stop == null) output.push(msg.content as string)

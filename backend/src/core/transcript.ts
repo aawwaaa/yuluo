@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { AgentSession } from "./agent";
+import { Instance } from "./inst";
 
 const TRANSCRIPT_DIR = join(__dirname, "../../transcript/")
 
@@ -72,4 +73,15 @@ export function transcript(session: AgentSession, message: any) {
     message.role == "assistant"? templateAssistant(session, message):
     message.role == "tool"? templateTool(session, message):
     "- `unknown`\n  * " + new Date().toLocaleString() + "\n```json\n" + JSON.stringify(message) + "```\n\n---")
+}
+
+export function transcriptInstance(instance: Instance, message: {role: string, content: string}) {
+  const path = join(TRANSCRIPT_DIR, "inst/" + instance.id + "/inst.md")
+
+  if (!existsSync(path)) {
+    mkdirSync(dirname(path), {recursive: true})
+    writeFileSync(path, "Transcript for " + instance.id + "\n")
+  }
+
+  appendFileSync(path, "[" + new Date().toLocaleString() + "] [" + message.role + "] " + message.content + "\n")
 }

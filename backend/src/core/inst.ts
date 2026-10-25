@@ -6,6 +6,7 @@ import { EventBus } from "./event";
 import { InstanceModule } from "./module";
 import { FinishReason, ProviderMessage, ProviderProps } from "./provider";
 import { simpleTool } from "./tool";
+import { transcriptInstance } from "./transcript";
 import { UserMessageTriggerDispatch } from "./trigger";
 
 type InstPersist = {
@@ -28,7 +29,7 @@ export class Instance {
 
   state: "idle" | "run" = "idle"
   event = new EventBus<{
-
+    message: [{ role: string, content: string }]
   }>()
 
   modules: Map<string, InstanceModule> = new Map()
@@ -44,9 +45,14 @@ export class Instance {
       if (!this.agentInited) await this.agent.reset()
       this.agent.toolsRequired = true
       this.agent.dispatch(new UserMessageTriggerDispatch(msg))
-      this.client.emit("message", {
+      this.event.emit("message", {
         role: "user", content: msg
       })
+    })
+
+    this.event.on("message", (m) => {
+      transcriptInstance(this, m)
+      this.client.emit("message", m)
     })
   }
 
@@ -113,7 +119,7 @@ export class Instance {
     })
   }
   agentSay(words: string) {
-    this.client.emit("message", {
+    this.event.emit("message", {
       role: "instance", content: words
     })
   }
@@ -145,7 +151,7 @@ export class Instance {
   }
 
   info(msg: string) {
-    this.client.emit("message", {
+    this.event.emit("message", {
       role: "info", content: msg
     })
   }
