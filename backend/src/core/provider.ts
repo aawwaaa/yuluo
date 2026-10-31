@@ -6,7 +6,13 @@ export interface ServiceProvider {
   defaultProps(): ProviderProps
   register(manager: ProviderManager, id: string): void
   id: string
-  completion(session: AgentSession): AbortController
+  /**
+   * 启动一次 completion。
+   * 返回 [用于中止请求的 controller, 完成结果的 promise]。
+   * 流式 token 仍然通过 session.providerStreamToken 推送；
+   * promise 只负责给出最终消息与 finish_reason，落库与状态流转交给 session。
+   */
+  completion(session: AgentSession): [AbortController, Promise<ProviderCompletion>]
 }
 
 export type StreamToken = 
@@ -105,6 +111,12 @@ export type ProviderMessage =
   | UserMessage
   | AssistantMessage
   | ToolMessage;
+
+/** 一次 completion 的最终结果 */
+export type ProviderCompletion = {
+  finish_reason: FinishReason
+  message: ProviderMessage
+}
 
 export class ProviderManager {
   app: ServerApp

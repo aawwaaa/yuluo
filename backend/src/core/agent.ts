@@ -151,8 +151,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   unsolvedModules: [string, string, any][] = []
 
   abort: AbortController | null = null
-  _promise: Promise<void> = Promise.resolve()
-  _resolve: (() => void) | null = null
+  private turn: Promise<void> | null = null
 
   type() { return "default" }
 
@@ -201,6 +200,8 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       m.remove()
     }
     this.abort?.abort()
+    // 中止后 completion 的 promise 会 reject；这里兜底，避免无人 await 时出现 unhandled rejection
+    this.turn?.catch(() => {})
     this.event.emit("remove")
     this.client.remove()
   }
@@ -246,28 +247,75 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     if (push) this.client.sync()
   }
 
-  async dispatch(trigger: TriggerDispatch) {
-    this._begin()
+  private async dispatchInner(trigger: TriggerDispatch) {
     const d = {content: trigger.content(), role: trigger.role(), prevent: false}
     await this.event.emit("dispatch" as any, d)
     if (d.prevent) return
     const nextRequired = trigger.nextRequired()
     this.unfinishedDispatches.push([d.content, d.role, nextRequired])
     this.triggerSave()
-    if (this.state == "idle") {
-      if (nextRequired) this.next()
-        else this._fin()
+    if (this.state == "idle" && nextRequired) {
+      this.updateState("run")
+      this.continueTurn()
     }
   }
 
-  resume() {
-    if (this.abort) return this._promise
-    this._begin()
-    if (!this.checkAllToolCallsFinished()) {
-      this.handleToolCall()
-      return this._promise
+  dispatch(trigger: TriggerDispatch) {
+    return this.dispatchInner(trigger)
+  }
+
+  /**
+   * 把当前这一轮跑到 idle 的完成信号。
+   * 同一个 turn 内重复调用会复用同一个 promise；上一轮结束后再调用会开新一轮。
+   */
+  resume(): Promise<void> {
+    return this.turn ??= Promise.resolve()
+      .then(() => this.drive())
+      .then(
+        () => {
+          this.turn = null
+          // drive 正常返回时状态必为 idle；若收尾瞬间有 dispatch 把状态改回 run，则重启驱动
+          if (this.state != "idle") this.continueTurn()
+        },
+        (e) => {
+          this.turn = null
+          throw e
+        }
+      )
+  }
+
+  /** 本轮唯一的驱动循环：dispatch -> completion -> tool call -> completion -> ... -> idle */
+  private async drive(): Promise<void> {
+    for (;;) {
+      if (!this.checkAllToolCallsFinished()) {
+        await this.handleToolCall()
+        this.updateState("run")
+        continue
+      }
+
+      this.flushDispatches()
+
+      if (this.state == "tool_call") {
+        this.updateState("run")
+        continue
+      }
+      if (this.state == "idle") return
+
+      const [controller, completion] = this.provider.completion(this)
+      this.abort = controller
+      try {
+        const {message, finish_reason} = await completion
+        await this.providerMessage(message, finish_reason)
+      } finally {
+        this.abort = null
+      }
     }
-    for (const [content, _] of this.unfinishedDispatches) {
+  }
+
+  /** 把等待中的 dispatch 落成 user 消息 */
+  private flushDispatches() {
+    if (this.unfinishedDispatches.length == 0) return
+    for (const [content] of this.unfinishedDispatches) {
       this.appendMessage({
         role: "user",
         content
@@ -275,15 +323,11 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     }
     this.unfinishedDispatches.length = 0
     this.triggerSave()
-    if (this.state == "run")
-      this.abort = this.provider.completion(this)
-    if (this.state == "tool_call")
-      this.handleToolCall()
-    if (this.state == "idle")
-      this._fin()
-    this.triggerSave()
+  }
 
-    return this._promise
+  /** 供内部 fire-and-forget 的再入使用，避免 unhandled rejection */
+  private continueTurn() {
+    this.resume().catch(e => console.error("[agent] turn failed:", e))
   }
   
   next() {
@@ -291,12 +335,11 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     return this.resume()
   }
   backToIdle() {
-    this.updateState("idle")
+    // 沿用原行为：只要还有未处理的 dispatch，就再跑一轮；否则本轮结束
+    const hasPending = this.unfinishedDispatches.length != 0
+    this.updateState(hasPending ? "run" : "idle")
     this.triggerSave()
-    if (this.unfinishedDispatches.some(a => a[1]))
-      this.next()
-    else
-      this._fin()
+    if (hasPending) this.continueTurn()
   }
 
   providerStreamToken(token: StreamToken) {
@@ -324,11 +367,9 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   async providerMessage(message: ProviderMessage, finish_reason: FinishReason) {
     const msg = this.appendMessage(message)
     await this.event.emit("providerMessage", msg)
-    this.abort = null
     this.tokenCache.length = 0
     if (finish_reason == "tool_calls") {
       this.updateState("tool_call")
-      this.resume()
     }
     else this.backToIdle()
   }
@@ -403,18 +444,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     return this.context.slice(this.context.indexOf(msg))
   }
 
-  private _begin() {
-    if (this._resolve) return
-    this._promise = new Promise(res => this._resolve = res)
-  }
-
-  private _fin() {
-    if (!this._resolve) return
-    this._resolve()
-    this._resolve = null
-  }
-
-  private handleToolCall() {
+  private async handleToolCall() {
     const last = this.context.findLast(a => a.data.role == "assistant")
     if (!last) return
     const { tool_calls } = last.data as AssistantMessage
@@ -422,17 +452,17 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       const meta = last.meta as any
       const dir = meta.tool_calls ??= {}
 
-      for (const {id, function: {name, arguments: args_str}} of tool_calls) {
-        this.processToolCall(id, name, args_str, dir)
-      }
+      await Promise.all(tool_calls.map(({id, function: {name, arguments: args_str}}) =>
+        this.processToolCall(id, name, args_str, dir)))
     }
   }
 
-  private processToolCall(id: string, name: string, args_str: string, dir: any) {
+  private async processToolCall(id: string, name: string, args_str: string, dir: any) {
     if (dir[id]?.finished) return
     const tool = this.manager.app.tool.get(name)
     if (!tool) {
       console.warn("Unknown tool: ", name)
+      this.completeToolCall(id, "Error: unknown tool " + name, dir)
       return
     }
     dir[id] ??= {}
@@ -443,19 +473,12 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
           dir[id].data = tool.init(this, args)
           this.sync();
         }
-        (async () => {
-          try {
-            const data = dir[id].data
-            const ret = await tool.resume(this, args, data)
-            const result = tool.result(this, args, data, ret)
-            this.completeToolCall(id, result, dir)
-          } catch (e) {
-            console.error(e)
-            this.completeToolCall(id, "Error: " + String(e), dir)
-          }
-        })()
+        const data = dir[id].data
+        const ret = await tool.resume(this, args, data)
+        const result = tool.result(this, args, data, ret)
+        this.completeToolCall(id, result, dir)
       } catch (e) {
-            console.error(e)
+        console.error(e)
         this.completeToolCall(id, "Error: " + String(e), dir)
       }
     } catch (e) {
@@ -474,10 +497,6 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     delete dir[id].data
     dir[id].finished = true
     this.sync();
-    if (this.checkAllToolCallsFinished()) {
-      this.updateState("run")
-      this.resume()
-    }
   }
 
   private checkAllToolCallsFinished() {
