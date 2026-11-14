@@ -157,29 +157,64 @@ export class Instance {
   }
 }
 
-export type InstanceAgentSessionPersist = AgentSessionBasePersist & {
-  stop: string | null,
+export type InstanceAgentSessionBasePersist = AgentSessionBasePersist & {
   mods: Record<string, any>
 }
 
-export class InstanceAgentSession extends AgentSession<InstanceAgentSessionPersist, {
+export class InstanceAgentSessionBase<P extends InstanceAgentSessionBasePersist, M extends {
   mods: Record<string, any>
-}> {
+}> extends AgentSession<P, M> {
   instance!: Instance
 
-  stop: string | null = null
   mods: Record<string, any> = {}
+
+  copyTo(target: AgentSession<any, any, any>): void {
+    super.copyTo(target)
+    if (target instanceof InstanceAgentSessionBase) {
+      target.instance = this.instance
+      target.mods = JSON.parse(JSON.stringify(this.mods))
+    }
+  }
+
+  type(): string {
+    return "inst-base"
+  }
+
+  _generateMetadataFor(message: any): M {
+    return Object.assign({
+      mods: {}
+    }, super._generateMetadataFor(message))
+  }
+
+  load(data: P): void {
+    super.load(data)
+    this.mods = data.mods ?? {}
+  }
+
+  save(): P {
+    return Object.assign(super.save(), {
+      mods: this.mods
+    })
+  }
+}
+
+export class InstanceAgentSessionFork extends InstanceAgentSessionBase<InstanceAgentSessionBasePersist, {
+  mods: Record<string, any>
+}> {}
+
+export type InstanceAgentSessionPersist = InstanceAgentSessionBasePersist & {
+  stop: string | null,
+}
+
+export class InstanceAgentSession extends InstanceAgentSessionBase<InstanceAgentSessionPersist, {
+  mods: Record<string, any>
+}> {
+  stop: string | null = null
 
   toolsRequired: boolean = false
 
   type(): string {
     return "inst"
-  }
-
-  _generateMetadataFor(message: any): { mods: Record<string, any>; } {
-    return Object.assign({
-      mods: {}
-    }, super._generateMetadataFor(message))
   }
 
   providerGetProps(): ProviderProps {
@@ -199,13 +234,11 @@ export class InstanceAgentSession extends AgentSession<InstanceAgentSessionPersi
   load(data: InstanceAgentSessionPersist): void {
     super.load(data)
     this.stop = data.stop
-    this.mods = data.mods ?? {}
   }
 
   save(): InstanceAgentSessionPersist {
     return Object.assign(super.save(), {
-      stop: this.stop,
-      mods: this.mods
+      stop: this.stop
     })
   }
 }
@@ -290,7 +323,7 @@ export class InstanceManager {
     this.toolSay = this.app.tool.register(simpleTool<{
       words: string
     }>({
-      name: "inst_say",
+      name: "say",
       description: "Always returns empty.",
       parameters: {
         type: "object",
@@ -301,7 +334,7 @@ export class InstanceManager {
         }
       }
     }, async (agent, {words}) => {
-      ensureInstanceAgentSession(agent)
+      ensureInstanceAgentSessionBase(agent)
       agent.instance.agentSay(words)
       return ""
     }))
@@ -309,7 +342,7 @@ export class InstanceManager {
     this.toolInner = this.app.tool.register(simpleTool<{
       words: string
     }>({
-      name: "inst_inner",
+      name: "inner",
       description: "Do nothing, always returns empty.",
       parameters: {
         type: "object",
@@ -325,8 +358,12 @@ export class InstanceManager {
     }))
   }
 }
+export function ensureInstanceAgentSessionBase(d: any): asserts d is InstanceAgentSessionBase<any, any> {
+  if (!(d instanceof InstanceAgentSessionBase)) 
+    throw new Error("Must be InstanceAgentSessionBase to call this tool.")
+}
 
 export function ensureInstanceAgentSession(d: any): asserts d is InstanceAgentSession {
   if (!(d instanceof InstanceAgentSession)) 
-    throw new Error("Must be InstanceAgentSession to call this tool.")
+    throw new Error("Must be InstanceAgentSession to call this tool, also unavailable for forks.")
 }

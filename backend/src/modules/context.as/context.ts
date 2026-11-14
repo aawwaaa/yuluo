@@ -13,7 +13,7 @@ type Persist = {
 }
 
 export class ASMContext extends AgentSessionModule<Persist> {
-  registry: [number, ContextInjector][] = []
+  registry: [number, ContextInjector, string][] = []
   currentSegment: string = ""
   segments: string[] = []
   
@@ -25,8 +25,8 @@ export class ASMContext extends AgentSessionModule<Persist> {
 
     this._offs.push(this.session.event.on("reset", () => {
       this.currentSegment = CONTEXT
-      for (const [_, i] of this.registry) {
-        for (const m of i(this.session)) this.session.appendMessage(m)
+      for (const [_, i, s] of this.registry) {
+        for (const m of i(this.session)) this.session.appendMessage(m, {source: s})
       }
       this.currentSegment = ""
       this.segments = [CONTEXT, ""]
@@ -36,8 +36,8 @@ export class ASMContext extends AgentSessionModule<Persist> {
     }))
   }
 
-  add(i: ContextInjector, pri: number) {
-    this.registry.push([pri, i])
+  add(i: ContextInjector, pri: number, name: string) {
+    this.registry.push([pri, i, name])
     this.registry.sort((a, b) => a[0] - b[0])
     return this
   }

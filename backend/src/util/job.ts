@@ -1,5 +1,5 @@
 import { AgentManager, AgentSession } from "../core/agent"
-import { InstanceAgentSession } from "../core/inst"
+import { InstanceAgentSession, InstanceAgentSessionBase } from "../core/inst"
 import { SystemRequestTriggerDispatch } from "../core/trigger"
 import { datetimeid, datetimeidpath } from "../core/util"
 
@@ -81,26 +81,42 @@ export abstract class AgentJob<E extends AgentJobEnv, T extends AgentSession, D,
   
 }
 
-export function prepareAndDispatchWithSystem<T extends AgentSession>(cons: (id: string) => T, id: string, src: AgentSession, source: string, prompt: string) {
-  const session = cons(id)
-  src.copyTo(session)
-  session.finishToolCallsWithEmpty()
-  session.toolChoices = "none"
-  session.props.thinking = { type: "enabled" }
-  session.dispatch(new SystemRequestTriggerDispatch(source, prompt))
-  return session
-}
-
 export class InstanceForkOutputCaptureJob<S extends AgentSession, D = any, A extends any[] = [], P = string> extends AgentJob<AgentJobEnv & {
   cons: (id: string) => S,
   namespace: string,
   source: string,
   post: (str: string, job: InstanceForkOutputCaptureJob<S, D, A, P>, ...args: A) => Promise<P>
 }, S, D, P> {
-  innerCreate(s: InstanceAgentSession, prompt: string, id: string = "", data: D = void 0 as any): [S, D] {
-    return [prepareAndDispatchWithSystem(this.env.cons, s.instance.namespace() + this.env.namespace + "/" + datetimeidpath() + (id? "." + id: ""), s,
-      this.env.source,
-      prompt), data]
+  innerCreate(s: InstanceAgentSessionBase<any, any>, prompt: string, id: string = "", data: D = void 0 as any): [S, D] {
+    const session = this.env.cons(s.instance.namespace() + this.env.namespace + "/" + datetimeidpath() + (id? "." + id: ""))
+    s.copyTo(session)
+    session.finishToolCallsWithEmpty()
+    session.toolChoices = "none"
+    session.props.thinking = { type: "enabled" }
+    session.dispatch(new SystemRequestTriggerDispatch(this.env.source, prompt))
+    return [session, data]
+  }
+  async innerResume(...args: A): Promise<P> {
+    await this.session.resume()
+    const msg = this.session.last("assistant")?.data.content as string
+    return await this.env.post(msg, this, ...args)
+  }
+}
+
+export class InstanceForkWithToolsOutputCaptureJob<S extends AgentSession, D = any, A extends any[] = [], P = string> extends AgentJob<AgentJobEnv & {
+  cons: (id: string) => S,
+  namespace: string,
+  source: string,
+  post: (str: string, job: InstanceForkWithToolsOutputCaptureJob<S, D, A, P>, ...args: A) => Promise<P>
+}, S, D, P> {
+  innerCreate(s: InstanceAgentSessionBase<any, any>, prompt: string, id: string = "", data: D = void 0 as any): [S, D] {
+    const session = this.env.cons(s.instance.namespace() + this.env.namespace + "/" + datetimeidpath() + (id? "." + id: ""))
+    s.copyTo(session)
+    session.finishToolCallsWithEmpty()
+    session.toolChoices = "auto"
+    session.props.thinking = { type: "enabled" }
+    session.dispatch(new SystemRequestTriggerDispatch(this.env.source, prompt))
+    return [session, data]
   }
   async innerResume(...args: A): Promise<P> {
     await this.session.resume()

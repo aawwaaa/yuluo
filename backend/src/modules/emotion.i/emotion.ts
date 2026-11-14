@@ -88,7 +88,7 @@ export class IMEmotion extends InstanceModule {
       ctx.add(() => [{
         role: "system",
         content: "<emotion.i>Current emotion: " + this.current + "</emotion.i>"
-      }], CTX.context)
+      }], CTX.context, "emotion.i")
     }
     return this
   }
@@ -102,7 +102,7 @@ export class IMEmotion extends InstanceModule {
   static register(app: ServerApp) {
     InstanceModule.registry.set("emotion", IMEmotion)
     IMEmotion.toolExpress = app.tool.register(simpleTool({
-      name: "emotion_express",
+      name: "emote",
       description: "Express your emotion.",
       parameters: {
         type: "object",

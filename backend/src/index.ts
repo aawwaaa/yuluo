@@ -29,7 +29,7 @@ const deepseek = app.provider.register("deepseek", new OpenAIProvider({
   temperature: 0.8,
   thinking: { type: "disabled" },
   reasoning_effort: "high",
-  max_tokens: 2048
+  max_tokens: 16384
 }))
 
 ASMContext.register(app)
@@ -109,7 +109,7 @@ async function main() {
     app, inst, IMPrompt, ASMContext, IMIdentity, IMEmotion, IMMemory, loadPrompt,
     memt: async () => await inst.primary(IMMemory).createMemorize().promise,
     memd: (id: string) => inst.primary(IMMemory).delete(id),
-    memc: async () => await inst.primary(IMMemory).compact(),
+    memc: async () => await inst.primary(IMMemory).createCompact(),
     extractContext
   })
 }

@@ -2,13 +2,13 @@ import { AgentSession } from "../../core/agent"
 import { ServerApp } from "../../core/app"
 import { DataFileHandle, DataHandle } from "../../core/data"
 import { EventBus } from "../../core/event"
-import { ensureInstanceAgentSession, Instance, InstanceAgentSession } from "../../core/inst"
+import { ensureInstanceAgentSession, ensureInstanceAgentSessionBase, Instance, InstanceAgentSession } from "../../core/inst"
 import { InstanceModule } from "../../core/module"
 import { loadPrompt } from "../../core/prompt"
 import { Tool } from "../../core/tool"
 import { SystemRequestTriggerDispatch } from "../../core/trigger"
 import { datetimeid } from "../../core/util"
-import { AgentJob, AgentJobData, AgentJobEnv, AgentJobFactory, InstanceForkOutputCaptureJob, prepareAndDispatchWithSystem } from "../../util/job"
+import { AgentJob, AgentJobData, AgentJobEnv, AgentJobFactory, InstanceForkOutputCaptureJob } from "../../util/job"
 import { loadMarkdown, saveMarkdown } from "../../util/markdown"
 import { ASMContext, CTX } from "../context.as/context"
 
@@ -110,7 +110,7 @@ export class IMPrompt extends InstanceModule {
       ctx.add(() => [{
         role: "system",
         content: "<prompt.i>Possible prompts: " + [...this.prompts.keys()].map(a => "`" + a + "`").join(", ") + "</prompt.i>"
-      }], CTX.context)
+      }], CTX.context, "prompt.i")
     }
     return this
   }
@@ -131,7 +131,7 @@ export class IMPrompt extends InstanceModule {
 
     IMPrompt.toolInfluence = app.tool.register({
       description: () => ({
-        name: "prompt_influence",
+        name: "influence",
         description: "Make an influence to prompts.",
         parameters: {
           type: "object",
@@ -148,7 +148,7 @@ export class IMPrompt extends InstanceModule {
         }
       }),
       init: (s, {id}) => {
-        ensureInstanceAgentSession(s)
+        ensureInstanceAgentSessionBase(s)
         const m = s.instance.primary(IMPrompt)
         if (!m) throw new Error("No module prompt.i found.")
         const p = m.ofOrNull(id)
@@ -160,7 +160,7 @@ export class IMPrompt extends InstanceModule {
         return j.save()
       },
       resume: async (s, {id}, data) => {
-        ensureInstanceAgentSession(s)
+        ensureInstanceAgentSessionBase(s)
         const m = s.instance.primary(IMPrompt)
         if (!m) throw new Error("No module prompt.i found.")
         const p = m.ofOrNull(id)
