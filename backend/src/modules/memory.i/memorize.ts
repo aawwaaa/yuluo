@@ -90,6 +90,8 @@ async function postMemorize(this: IMMemory, msg: string, job: MemorizeJob) {
 
       break
   }
+
+  this.inst.agent.triggerSave()
 }
 
 class IMMemorizeAS extends AgentSession {
@@ -113,6 +115,7 @@ export function parseMemoryMarkdown(checkpoint: string, data: string): Memory {
   for (const l of data.split("\n")){
     if (current == "" && l.startsWith("created: ")) {
       out.created = +l.slice(l.indexOf(": ") + ": ".length)
+      continue
     }
     if (l == "```") continue
     if (l == "# Abstract"){

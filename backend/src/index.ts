@@ -105,11 +105,12 @@ async function main() {
   const repl = start({
     prompt: "yuluo> "
   })
+  const m = inst.primary(IMMemory)
   Object.assign(repl.context, {
-    app, inst, IMPrompt, ASMContext, IMIdentity, IMEmotion, IMMemory, loadPrompt,
-    memt: async () => await inst.primary(IMMemory).createMemorize().promise,
-    memd: (id: string) => inst.primary(IMMemory).delete(id),
-    memc: async () => await inst.primary(IMMemory).createCompact(),
+    app, inst, IMPrompt, ASMContext, IMIdentity, IMEmotion, IMMemory, loadPrompt, m,
+    memt: async () => await m.createMemorize().promise,
+    memd: (id: string) => m.delete(id),
+    memc: async () => await m.createCompact(),
     extractContext
   })
 }

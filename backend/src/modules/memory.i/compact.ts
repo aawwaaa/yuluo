@@ -4,7 +4,8 @@ import { loadPrompt } from "../../core/prompt"
 import { datetimeidpath } from "../../core/util"
 import { AgentJobFactory, InstanceForkWithToolsOutputCaptureJob } from "../../util/job"
 import { IMEmotion } from "../emotion.i/emotion"
-import { IMMemory } from "./memory"
+import { formatMemoryMarkdown } from "./memorize"
+import { IMMemory, Memory } from "./memory"
 
 export type CompactJob = InstanceForkWithToolsOutputCaptureJob<IMCompactAS, {
   id: string
@@ -44,17 +45,51 @@ async function postCompact(this: IMMemory, id: string, msg: string) {
   if (reflection) {
     result.integration.splice(result.integration.indexOf(reflection), 1)
     reflection.src = [id]
-  
-    const emotion = this.inst.primary(IMEmotion)
-    if (emotion) emotion.update(reflection.emotion)
+    
+    await this.add(id, formatMemoryMarkdown({
+      checkpoint: id,
+      created: Date.now(),
+      abstract: reflection.abstract,
+      detail: reflection.detail,
+      emotion: reflection.emotion,
+      keep: "N/A",
+      compact: ""
+    }), true)
   }
 
-  // TODO integration
+  for (const integration of result.integration) {
+    const [first, ...others] = integration.src
+    const details = [integration.detail]
+    for (const d of integration.src) {
+      const detail = this.get(d)
+      if (detail)
+        details.push(detail.detail)
+    }
+
+    if (!this.get(first)) continue
+
+    const d = details.join("\n---\n")
+    console.log(first, this.get(first))
+    const m = {
+      ...this.get(first),
+      abstract: integration.abstract,
+      detail: d,
+      emotion: integration.emotion
+    } as Memory
+    console.log(" -> ", m)
+
+    await this.modify(first, m)
+    for (const other of others) {
+      this.delete(other)
+    }
+  }
 
   if (result.actives.length > this.configData.maxActives)
     result.actives.length = this.configData.maxActives
   
   this.actives = result.actives
+
+  if (reflection) this.actives.push(reflection.src[0])
 
   this.persist = result.persistMemory
   this.notes = []
@@ -65,6 +100,7 @@ async function postCompact(this: IMMemory, id: string, msg: string) {
   this.proceedingCompact = null
   this.save()
 }
+
 class IMCompactAS extends InstanceAgentSessionFork {
   type(): string {
     return "compact_as"
@@ -95,11 +131,6 @@ function parseCompactMarkdown(data: string) {
     if (current == "integration") {
       const c = out.integration[out.integration.length - 1]
       if (l.startsWith("## ")) {
-        if (c) {
-          c.abstract = c.abstract.trim()
-          c.emotion = c.emotion.trim()
-          c.detail = c.detail.trim()
-        }
         out.integration.push({
           src: l.slice(3).split(",").map(a => a.trim()), abstract: "",
           emotion: "", detail: ""
@@ -117,13 +148,21 @@ function parseCompactMarkdown(data: string) {
         continue
       }
       (c as any)[integrationCurrent] += l + "\n"
+      continue
     }
     if (current == "actives") {
       const checkpoint = l.startsWith("- ")? l.slice(2): l
+      if (!checkpoint) continue
       out.actives.push(checkpoint)
       continue
     }
     (out as any)[current] += l + "\n"
   }
+  out.integration.forEach(c => {
+    c.abstract = c.abstract.trim()
+    c.emotion = c.emotion.trim()
+    c.detail = c.detail.trim()
+  })
+  out.persistMemory = out.persistMemory.trim()
   return out
 }

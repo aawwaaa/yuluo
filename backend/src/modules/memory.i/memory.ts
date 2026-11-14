@@ -14,6 +14,10 @@ import { formatMemoryMarkdown, imMemoryCreateMemorize, imMemoryRegisterMemorize,
 import { imMemoryPassiveRecall } from "./passive";
 import { imMemoryRegisterTools, IMMemoryTools } from "./tool";
 
+// ===========================================================================
+// Config
+// ===========================================================================
+
 /** Tunable parameters of the passive recall curve. */
 export type IMMemoryConfig = {
   k: number
@@ -40,6 +44,10 @@ export type MemoryModuleConfigPatch = Partial<IMMemoryConfig> & {
 export const PROMPT_MEMORY = "memory"
 export const PROMPT_COMPACT = "compact"
 
+// ===========================================================================
+// Data model
+// ===========================================================================
+
 export type Memory = {
   checkpoint: string,
   created: number,
@@ -50,7 +58,15 @@ export type Memory = {
   compact: string
 }
 
+// ===========================================================================
+// Module
+// ===========================================================================
+
 export class IMMemory extends InstanceModule {
+  // -------------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------------
+
   data: DataHandle
   moduleData: DataFileHandle<{
     checkpoint: string,
@@ -80,6 +96,10 @@ export class IMMemory extends InstanceModule {
 
   promptMemory: PromptDef<PromptConfig>
   promptCompact: PromptDef<PromptConfig>
+
+  // -------------------------------------------------------------------------
+  // Lifecycle
+  // -------------------------------------------------------------------------
 
   constructor(protected inst: Instance, public id: string) {
     super(inst, id)
@@ -178,11 +198,17 @@ export class IMMemory extends InstanceModule {
           content: formatPersistMemory(this.persist)
         }], CTX.immutable - 1, "memory.i persist")
       this.context.add(() => 
-        this.actives.map(checkpoint => this.attachMemory(this.get(checkpoint)!, "active"))
-        .map(a => ({
-          role: "user",
-          content: a
-        })), CTX.immutable, "memory.i active")
+        this.actives
+          .filter(checkpoint => {
+            if (this.get(checkpoint)) return true
+            this.inst.log("[memory.i] [" + this.id + "] Missing: ", checkpoint)
+            return false
+          })
+          .map(checkpoint => this.attachMemory(this.get(checkpoint)!, "active"))
+          .map(a => ({
+            role: "user",
+            content: a
+          })), CTX.immutable, "memory.i active")
       this.context.add(() => [{
           role: "user",
           content: formatNotes(this.notes)
@@ -201,6 +227,10 @@ export class IMMemory extends InstanceModule {
 
     if (this.context) this.context.label(checkpoint)
   }
+
+  // -------------------------------------------------------------------------
+  // Memory CRUD
+  // -------------------------------------------------------------------------
 
   async add(checkpoint: string, raw: string, withEmotion = false): Promise<Memory> {
     const memRaw = this.attachMetadata(raw)
@@ -247,7 +277,10 @@ export class IMMemory extends InstanceModule {
 
     return n
   }
-  
+
+  // -------------------------------------------------------------------------
+  // Attachment
+  // -------------------------------------------------------------------------
 
   attachMemory(memory: Memory, extra = "") {
     if (extra.length != 0) extra = " " + extra
@@ -270,6 +303,10 @@ export class IMMemory extends InstanceModule {
 ${msg}`
   }
 
+  // -------------------------------------------------------------------------
+  // Passive recall
+  // -------------------------------------------------------------------------
+
   passiveRecall = imMemoryPassiveRecall
 
   passiveRecallCurve(weight: number) {
@@ -283,6 +320,10 @@ ${msg}`
     const u = Math.random()
     return t >= 0 ? u ** theta : 1 - (1 - u) ** theta
   }
+
+  // -------------------------------------------------------------------------
+  // Jobs, tools & registration
+  // -------------------------------------------------------------------------
 
   static jobMemorize: AgentJobFactory<MemorizeJob>
 
@@ -302,6 +343,10 @@ ${msg}`
     this.tools = imMemoryRegisterTools(app)
   }
 }
+
+// ===========================================================================
+// Prompt formatting
+// ===========================================================================
 
 function formatMemory(memory: Memory, extra = "") {
   return loadPrompt("modules/memory.i/memory")

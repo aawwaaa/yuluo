@@ -155,6 +155,10 @@ export class Instance {
       role: "info", content: msg
     })
   }
+
+  log(...args: any) {
+    console.log("[" + this.id + "]", ...args)
+  }
 }
 
 export type InstanceAgentSessionBasePersist = AgentSessionBasePersist & {
