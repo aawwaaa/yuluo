@@ -115,6 +115,7 @@ export class IMMemory extends InstanceModule {
     this._offs.push(this.inst.agent.event.on("reset", () => {
       const checkpoint = datetimeidpath()
       this.setCheckpoint(checkpoint)
+      this.inst.agent.tools.push(...Object.values(IMMemory.tools))
     }))
     this._offs.push(this.inst.agent.event.on("resetPre", () => {
       this.initModsData()

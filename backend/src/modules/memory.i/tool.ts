@@ -7,7 +7,8 @@ import { IMMemory } from "./memory"
 export type IMMemoryTools = {
   recall: string,
   mfetch: string,
-  note: string
+  note: string,
+  checkpoint: string
 }
 
 export function imMemoryRegisterTools(app: ServerApp) {
@@ -72,7 +73,28 @@ export function imMemoryRegisterTools(app: ServerApp) {
       m.notes.push(note)
       m.save()
       return "Finish."
-    }))
+    })),
+
+    checkpoint: app.tool.register({
+      description: () => ({
+        name: "checkpoint",
+        description: "Create a memory checkpoint.",
+        parameters: {}
+      }), init: (s, _) => {
+        ensureInstanceAgentSession(s)
+        const m = s.instance.primary(IMMemory)
+        if (!m) throw new Error("No module memory.i found.")
+        return m.createMemorize().data.checkpoint
+      }, resume: async (s, _, d) => {
+        ensureInstanceAgentSession(s)
+        const m = s.instance.primary(IMMemory)
+        if (!m) throw new Error("No module memory.i found.")
+        const j = m.proceedingMemorize[d]
+        if (!j) throw new Error("Job not found.")
+        await j.resume(m)
+        return "Current checkpoint: " + d
+      }, result: (_1, _2, _3, r) => r
+  })
   }
 }
 
