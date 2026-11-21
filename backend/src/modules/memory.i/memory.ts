@@ -32,7 +32,7 @@ const DEFAULT_CONFIG: IMMemoryConfig = {
   k: 17.1,
   alpha: 4.1,
 
-  recallGate: 20,
+  recallGate: 10,
 
   maxActives: 3
 }

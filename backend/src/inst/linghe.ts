@@ -29,7 +29,9 @@ function instConf(inst: Instance) {
   inst.primary(IMMemory)
     .config({
       k: 17.1,
-      alpha: 4.1
+      alpha: 4.1,
+
+      recallGate: 10,
     })
   inst.primary(IMMemory)
     .promptMemory.default({
@@ -40,7 +42,7 @@ function instConf(inst: Instance) {
     .add(() => [{
       role: "system",
       content: loadPrompt("inst/" + id + "/system_base")
-    }], CTX.system_base)
+    }], CTX.system_base, "system_base")
   inst.agent.stop = "~~fin"
 }
 
