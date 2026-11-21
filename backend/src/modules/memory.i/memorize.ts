@@ -43,6 +43,9 @@ export function imMemoryCreateMemorize(this: IMMemory) {
   this.proceedingMemorize[job.data.checkpoint] = job
   this.save()
   job.resume(this)
+  this.inst.status("memory", "Creating checkpoint " + checkpoint + "...", {
+    type: "checkpoint", checkpoint
+  })
   return job
 }
 
@@ -90,6 +93,8 @@ async function postMemorize(this: IMMemory, msg: string, job: MemorizeJob) {
 
       break
   }
+
+  this.inst.statusClear()
 
   this.inst.agent.triggerSave()
 }

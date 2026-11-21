@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export class DataHandle {
@@ -19,6 +19,12 @@ export class DataHandle {
   existsRaw(name: string): boolean {
     const sub = join(this.basePath, name)
     return existsSync(sub)
+  }
+
+  list(name: string) {
+    const sub = join(this.basePath, name)
+    mkdirSync(sub, {recursive: true})
+    return readdirSync(sub)
   }
 
   file<T extends Object>(name: string): DataFileHandle<T> {

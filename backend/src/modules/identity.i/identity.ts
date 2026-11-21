@@ -43,7 +43,7 @@ export class IMIdentity extends InstanceModule {
         content: loadPrompt(identity.template ?? defaultConfig.template)
           .replace("${prompt}", identity.value)
       } as AssistantMessage]
-    }, CTX.mutable + 10)
+    }, CTX.mutable + 10, "identity")
 
     return this
   }

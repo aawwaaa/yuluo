@@ -14,13 +14,16 @@ type InstPersist = {
   agentInited: boolean
 }
 
+export type InstanceStatusData = {type: string, message: string, meta: any} | null
+
 export class Instance {
   agent!: InstanceAgentSession
   agentInited: boolean = false
   client: ClientBus<{
     agent: string[],
     state: string,
-    modules: Record<string, string[]>
+    modules: Record<string, [type: string, path: string[]]>,
+    statusData: InstanceStatusData
   }>
 
   id: string
@@ -34,6 +37,8 @@ export class Instance {
 
   modules: Map<string, InstanceModule> = new Map()
   unsolvedModules: [string, string][] = []
+
+  statusData: InstanceStatusData = null
 
   constructor(public manager: InstanceManager, id: string) {
     this.id = id
@@ -129,7 +134,8 @@ export class Instance {
       agent: this.agent.client.path,
       state: this.state,
       modules: Object.fromEntries([...this.modules.entries()]
-        .map(a => [a[0], a[1].clientPath()]).filter(a => a[1]))
+        .map(a => [a[0], [a[1].type(), a[1].clientPath()]]).filter(a => a[1][1])),
+      statusData: this.statusData
     })
   }
 
@@ -150,10 +156,19 @@ export class Instance {
     m.forEach(m => m.inject())
   }
 
-  info(msg: string) {
+  info(msg: string, meta: any = {}) {
     this.event.emit("message", {
-      role: "info", content: msg
+      role: "info", content: msg, ...meta
     })
+  }
+
+  status(type: string, message: string, meta: any = {}) {
+    this.statusData = {type, message, meta}
+    this.sync()
+  }
+  statusClear() {
+    this.statusData = null
+    this.sync()
   }
 
   log(...args: any) {

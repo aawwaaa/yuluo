@@ -34,6 +34,9 @@ export async function imMemoryCreateCompact(this: IMMemory) {
       .replace("${prompt}", prompt.value),
     "compact", {id: datetimeidpath()})
   this.save()
+  this.inst.status("memory", "Compacting...", {
+    type: "compact"
+  })
   return this.proceedingCompact.resume(this)
 }
 
@@ -99,6 +102,8 @@ async function postCompact(this: IMMemory, id: string, msg: string) {
   
   this.proceedingCompact = null
   this.save()
+
+  this.inst.statusClear()
 }
 
 class IMCompactAS extends InstanceAgentSessionFork {

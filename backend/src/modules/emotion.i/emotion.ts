@@ -72,6 +72,8 @@ export class IMEmotion extends InstanceModule {
   save(): void {
     super.save()
 
+    this.sync()
+
     this.data.save({
       current: this.current
     })

@@ -157,6 +157,9 @@ export class IMPrompt extends InstanceModule {
           loadPrompt(p.alter ?? "modules/prompt.i/alter")
             .replace("${prompt}", p.value),
           id)
+        s.instance.status("prompt", "Influencing " + id + "...", {
+          type: "influence", id
+        })
         return j.save()
       },
       resume: async (s, {id}, data) => {
@@ -170,6 +173,7 @@ export class IMPrompt extends InstanceModule {
           ...p,
           value: await j.resume()
         })
+        s.instance.statusClear()
         return "Finish."
       },
       result: (_1, _2, _3, ret) => ret

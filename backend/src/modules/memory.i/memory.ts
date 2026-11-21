@@ -1,4 +1,5 @@
 import { ServerApp } from "../../core/app";
+import { ClientBus } from "../../core/client";
 import { DataFileHandle, DataHandle } from "../../core/data";
 import { Instance } from "../../core/inst";
 import { InstanceModule } from "../../core/module";
@@ -97,6 +98,11 @@ export class IMMemory extends InstanceModule {
   promptMemory: PromptDef<PromptConfig>
   promptCompact: PromptDef<PromptConfig>
 
+  client: ClientBus<{
+    actives: string[],
+    checkpoint: string
+  }>
+
   // -------------------------------------------------------------------------
   // Lifecycle
   // -------------------------------------------------------------------------
@@ -104,6 +110,7 @@ export class IMMemory extends InstanceModule {
   constructor(protected inst: Instance, public id: string) {
     super(inst, id)
     this.data = inst.data.child(id)
+    this.client = inst.client.child(id)
 
     this.moduleData = this.data.file("_module")
     this.database = new MemoryDatabase(this.data.child("_database"))
@@ -124,6 +131,19 @@ export class IMMemory extends InstanceModule {
     this._offs.push(this.inst.agent.event.on("providerMessage", async () => {
       await this.passiveRecall()
     }))
+
+    this.client.handle("debug.memorize", async () => {
+      const job = this.createMemorize()
+      await job.resume(this)
+    })
+    this.client.handle("debug.compact", async () => {
+      await this.createCompact()
+    })
+    this.client.handle("list", async (path: string) => {
+      return this.data.list(path).filter(a => a != "_module.json" && a != "_database")
+    })
+    this.client.handle("get", async (cp: string) => this.get(cp))
+    // this.client.handle("delete", async (cp: string) => this.delete(cp))
   }
 
   get context(): ASMContext | undefined { return this.inst.agent.primary(ASMContext) }
@@ -159,10 +179,14 @@ export class IMMemory extends InstanceModule {
 
     this.persist = d.persist
     this.notes = d.notes
+
+    this.sync()
   }
 
   save(): void {
     super.save()
+
+    this.sync()
 
     this.moduleData.save({
       checkpoint: this.checkpoint,
@@ -172,6 +196,13 @@ export class IMMemory extends InstanceModule {
       proceedingCompact: this.proceedingCompact?.save() ?? null,
       persist: this.persist,
       notes: this.notes,
+    })
+  }
+
+  sync() {
+    this.client.push({
+      actives: this.actives,
+      checkpoint: this.checkpoint
     })
   }
 
@@ -227,6 +258,10 @@ export class IMMemory extends InstanceModule {
     this.save()
 
     if (this.context) this.context.label(checkpoint)
+  }
+
+  clientPath(): string[] | null {
+    return this.client.path
   }
 
   // -------------------------------------------------------------------------
