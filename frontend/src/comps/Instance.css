@@ -1,0 +1,39 @@
+.instance {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+
+  & > .conversation {
+    flex: 1;
+    min-height: 0;
+
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+
+    overflow-y: auto;
+
+    & > div {
+      margin-top: auto;
+    }
+  }
+
+  & > .input {
+    display: flex;
+    flex-direction: row;
+    flex: none;
+
+    & button {
+      width: 60px;
+    }
+  }
+
+  & > .status {
+    position: relative;
+    flex: none;
+    & *:last-child {
+      position: absolute;
+      right: 0px;
+    }
+  }
+}

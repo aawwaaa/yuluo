@@ -17,7 +17,7 @@ type ServerMessage =
 
 export class Client {
   websocket: WebSocket | null = null
-  listeners: Map<ClientBus, number> = new Map()
+  listeners: Set<ClientBus> = new Set()
 
   calls: Record<string, [resolve: Function, reject: Function]> = {}
 
@@ -84,7 +84,7 @@ export class Client {
   }
 
   close() {
-    for (const a of this.listeners.keys()) {
+    for (const a of this.listeners) {
       a.detach()
       a.client = null
     }
@@ -95,22 +95,22 @@ export class Client {
   }
 
   attach(bus: ClientBus) {
+    // 订阅是幂等的：客户端重连后会重新发送 attach，
+    // 这里只补发一次当前数据，不重复累加引用（引用计数在客户端完成）。
     if (!this.listeners.has(bus)) {
       bus.client = this
       bus.attach()
+      this.listeners.add(bus)
     }
-    this.listeners.set(bus, (this.listeners.get(bus) ?? 0) + 1)
     bus.sync()
   }
   detach(bus: ClientBus) {
-    const cnt = (this.listeners.get(bus) ?? 0) - 1
-    if (cnt <= 0) {
-      this.listeners.delete(bus)
-
-      bus.detach()
-      bus.client = null
-    }
-    else this.listeners.set(bus, cnt)
+    // 未订阅的 detach 直接忽略，避免重连/重放的消息触发重复清理
+    // （bus.detach() 可能被子类用作清理钩子）。
+    if (!this.listeners.has(bus)) return
+    this.listeners.delete(bus)
+    bus.detach()
+    bus.client = null
   }
 
   sendMessage(msg: ServerMessage) {

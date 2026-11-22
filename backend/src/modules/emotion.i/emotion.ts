@@ -47,7 +47,7 @@ export class IMEmotion extends InstanceModule {
   update(emotion: string) {
     this.current = emotion
     this.event.emit("changed", emotion)
-    this.inst.info("Emotion changed: " + emotion)
+    // this.inst.info("Emotion changed: " + emotion)
     this.sync()
     this.save()
   }
