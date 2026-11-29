@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FC, type JSX, type Ref, type RefObject } from "react"
+import { useEffect, useRef, useState, type FC, type Ref, type RefObject } from "react"
 import { useClientBus } from "../client"
 
 import "./Instance.css"
@@ -8,6 +8,25 @@ import type { InstanceModuleClientHandle } from "../core/module"
 import { IMUnknown } from "../modules/unknown"
 
 export type InstanceStatusData = {type: string, message: string, meta: any} | null
+
+type ConversationLine = {
+  key: number,
+  role: string,
+  content: string,
+}
+
+let conversationKey = 0
+const nextConversationKey = () => conversationKey++
+
+// const demoConversations: ConversationLine[] = [
+//   {role: "user", content: "Test message"},
+//   {role: "instance", content: "Test message"},
+//   {role: "instance", content: "Test message"},
+//   {role: "info", content: "Test message"},
+//   {role: "user", content: "Test message"},
+//   {role: "user", content: "Test message"},
+//   {role: "instance", content: "Test message"},
+// ].map(line => ({...line, key: nextConversationKey()}))
 
 const Detail: FC<{
   path: string[],
@@ -40,7 +59,7 @@ export const Instance: FC<{
   const [value, setValue] = useState("")
   const conversationsRef = useRef<HTMLDivElement>(null)
 
-  const [conversations, setConversations] = useState<JSX.Element[]>([])
+  const [conversations, setConversations] = useState<ConversationLine[]>([])
 
   const handlesRef = useRef(new Map());
   const refFactories = useRef(new Map());
@@ -56,15 +75,9 @@ export const Instance: FC<{
   };
 
   useEffect(() => bus?.on("message", ({role, content}) => {
-    setConversations(c => [...c, role == "info"
-        ? <div key={Math.random()} className="line role-info">
-            <span className="content">{content}</span>
-          </div>
-        : <div key={Math.random()} className={"line role-" + role}>
-            <span className="role tag tag-outline">{role}</span>
-            <span className="content">{content}</span>
-          </div>])
-  }), [bus, setConversations])
+    const key = nextConversationKey()
+    setConversations(c => [...c, {key, role, content}])
+  }), [bus])
 
   useEffect(() => {
     const list = conversationsRef.current
@@ -82,7 +95,16 @@ export const Instance: FC<{
   return <div className="instance">
     <div className="conversation" ref={conversationsRef}>
       <div>
-        {conversations}
+        {conversations.map(({key, role, content}, i) => role == "info"
+          ? <div key={key} className="line role-info">
+              <h6>{content}</h6>
+            </div>
+          : <div key={key} className={"line role-" + role}>
+              {i > 0 && conversations[i - 1].role == role
+                ? null
+                : <span className="role">{role}</span>}
+              <div className="bubble">{content}</div>
+            </div>)}
       </div>
     </div>
     <div className="status">
