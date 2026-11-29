@@ -31,7 +31,9 @@
   & > .status {
     position: relative;
     flex: none;
-    & *:last-child {
+    display: flex;
+    flex-direction: row;
+    & > a {
       position: absolute;
       right: 0px;
     }

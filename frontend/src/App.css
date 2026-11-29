@@ -1,11 +1,17 @@
 #app {
-  & > * > .instance {
-    position: absolute;
-    right: 0px;
-    bottom: 0px;
-    width: 400px;
-    height: 100%;
+  & > * {
+    & > .dashboard {
+      margin-top: 48px;
+      margin-left: 48px;
+    }
+    & > .instance {
+      position: absolute;
+      right: 0px;
+      bottom: 0px;
+      width: 400px;
+      height: 100%;
 
-    border-left: 1px var(--color-border-light) solid;
+      border-left: 1px var(--color-border-light) solid;
+    }
   }
 }

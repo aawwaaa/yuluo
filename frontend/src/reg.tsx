@@ -4,9 +4,14 @@ import { getWindowManager } from "./view";
 import type { InstanceModuleClient } from "./core/module";
 import { IMEmotion } from "./modules/emotion";
 import { IMMemory } from "./modules/memory";
+import { MemoryExplorer } from "./modules/memory/explorer";
+import { Instance } from "./comps/Instance";
 
 export const openRefRegistry: Record<string, (path: string[]) => JSX.Element> = {
-  agent: (path) => <AgentSession path={path} />
+  agent: (path) => <AgentSession path={path} />,
+  inst: (path) => <Instance path={path} />,
+  
+  memory: (path) => <MemoryExplorer path={path} />
 }
 
 export const instanceModules: Record<string, InstanceModuleClient> = {

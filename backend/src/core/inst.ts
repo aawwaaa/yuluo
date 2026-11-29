@@ -269,7 +269,9 @@ export class InstanceManager {
     instances: string[]
   }>
   
-  client: ClientBus
+  client: ClientBus<{
+    instances: [name: string, path: string[]]
+  }>
 
   type: (id: string) => InstanceAgentSession
   insts: Map<string, Instance> = new Map()
@@ -334,7 +336,7 @@ export class InstanceManager {
     if (!nosave)
       this.saveModule()
     this.client.push({
-      instances: Array.from(this.insts.keys())
+      instances: Array.from(this.insts.entries()).map(([k, v]) => [k, v.client.path])
     })
   }
 

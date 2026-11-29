@@ -24,7 +24,9 @@ export class AgentManager {
   actives: Set<string> = new Set()
 
   default: (id: string) => AgentSession;
-  client: ClientBus
+  client: ClientBus<{
+    actives: string[][]
+  }>
 
   constructor(app: ServerApp) {
     this.app = app
@@ -67,6 +69,7 @@ export class AgentManager {
       actives: []
     })
     this.actives = new Set(data.actives)
+    this.sync(true)
   }
   saveModule() {
     this.moduleData.save({
@@ -74,8 +77,12 @@ export class AgentManager {
     })
   }
 
-  sync() {
-    this.saveModule()
+  sync(nosave = false) {
+    this.client.push({
+      actives: Array.from(this.actives.values())
+    })
+    if (!nosave)
+      this.saveModule()
   }
 }
 

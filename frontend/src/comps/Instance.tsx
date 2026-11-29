@@ -56,7 +56,6 @@ export const Instance: FC<{
   };
 
   useEffect(() => bus?.on("message", ({role, content}) => {
-    console.log("!!!", role, content)
     setConversations(c => [...c, role == "info"
         ? <div key={Math.random()} className="line role-info">
             <span className="content">{content}</span>
