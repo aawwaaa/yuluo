@@ -1,9 +1,10 @@
+import type { ClientBusIEmotion } from "protocol"
 import { useImperativeHandle, type FC } from "react"
 import type { InstanceModuleClient } from "../core/module"
 import { useClientBus } from "../client"
 
 const ListElement: FC<{id: string, path: string[]}> = ({id, path}) => {
-  const [_, {current}] = useClientBus(path, {
+  const [_, {current}] = useClientBus<ClientBusIEmotion>(path, {
     current: ""
   })
 

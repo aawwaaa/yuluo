@@ -1,6 +1,6 @@
+import type { ClientBusIMemory, Memory } from "protocol"
 import { Fragment, useEffect, useRef, useState, type FC, type JSX } from "react"
 import { useClientBus } from "../../client"
-import type { Memory, MemoryBusData } from "./types"
 import "./memory.css"
 
 const MONTHS: Record<string, number> = {
@@ -83,7 +83,7 @@ const MemoryView: FC<{
 }
 
 export const MemoryExplorer: FC<{ path: string[] }> = ({ path }) => {
-  const [bus, data] = useClientBus<MemoryBusData>(path, {
+  const [bus, data] = useClientBus<ClientBusIMemory>(path, {
     actives: [],
     checkpoint: "",
   })
@@ -99,7 +99,7 @@ export const MemoryExplorer: FC<{ path: string[] }> = ({ path }) => {
   /** 读取一个目录，并按日期倒序记录到树里。 */
   const loadDir = async (dir: string): Promise<string[]> => {
     if (!bus) return []
-    const names = sortNames(await bus.invoke("list", dir) as string[])
+    const names = sortNames(await bus.invoke("list", dir))
     setEntries(prev => ({ ...prev, [dir]: names }))
     return names
   }
@@ -124,7 +124,7 @@ export const MemoryExplorer: FC<{ path: string[] }> = ({ path }) => {
     const dirs = Array.from(new Set(["", ...Object.keys(entries)]))
     const next: Record<string, string[]> = {}
     await Promise.all(dirs.map(async dir => {
-      next[dir] = sortNames(await bus.invoke("list", dir) as string[])
+      next[dir] = sortNames(await bus.invoke("list", dir))
     }))
     setEntries(prev => ({ ...prev, ...next }))
   }
@@ -134,7 +134,7 @@ export const MemoryExplorer: FC<{ path: string[] }> = ({ path }) => {
     const seq = ++requestSeq.current
     setSelection({ cp, memory: null, loading: true })
     try {
-      const memory = await bus.invoke("get", cp) as Memory | null
+      const memory = await bus.invoke("get", cp)
       if (seq !== requestSeq.current) return
       setSelection({ cp, memory, loading: false })
     } catch (e) {
@@ -162,7 +162,7 @@ export const MemoryExplorer: FC<{ path: string[] }> = ({ path }) => {
       await bus.invoke("debug.memorize")
       await refreshTree()
 
-      const checkpoint = (bus.data as MemoryBusData | null)?.checkpoint
+      const checkpoint = bus.data?.checkpoint
       if (checkpoint) {
         const dir = checkpoint.split("/")[0]
         await loadDir(dir)
@@ -186,7 +186,7 @@ export const MemoryExplorer: FC<{ path: string[] }> = ({ path }) => {
 
       if (selection) {
         const seq = ++requestSeq.current
-        const memory = await bus.invoke("get", selection.cp) as Memory | null
+        const memory = await bus.invoke("get", selection.cp)
         if (seq === requestSeq.current)
           setSelection({ cp: selection.cp, memory, loading: false })
       }

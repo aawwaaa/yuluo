@@ -1,3 +1,4 @@
+import type { ClientBusIAgent } from "protocol";
 import React, { useEffect, useRef, useState, type FC } from "react";
 import { useClientBus } from "../client";
 
@@ -30,10 +31,11 @@ const agentMessage = (data: any) => data.role == "user" || data.role == "system"
 export const AgentSession: FC<{
   path: string[]
 }> = ({path}) => {
-  const [bus, {state, context, tokenCache}] = useClientBus(path, {
-    state: "Unknown",
-    context: [] as any[],
-    tokenCache: [] as {type: "think" | "content" | "tool", content: string}[]
+  const [bus, {state, context, tokenCache}] = useClientBus<ClientBusIAgent>(path, {
+    state: "idle",
+    context: [],
+    tokenCache: [],
+    modules: {}
   })
 
   const [tokens, setTokens] = useState(tokenCache)

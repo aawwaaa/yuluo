@@ -2,6 +2,12 @@
 import type { ServerMessage, ClientMessage, ClientBusI, EventsList, MethodsList, ClientBusRef } from "protocol";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
+/** 从协议中的 Bus 类型提取服务端下发的数据类型。 */
+export type BusData<B extends ClientBusI> = B extends ClientBusI<infer Data, any, any, any> ? Data : never;
+
+/** 客户端实际拿到的 Bus：协议接口里的 data 是服务端 setter，客户端改用只读属性。 */
+export type ClientBusHandle<R extends ClientBusI> = Omit<R, "data"> & { readonly data: BusData<R> };
+
 // ======================== 内部工具 ========================
 
 type PendingCall = {
@@ -372,9 +378,9 @@ export class ClientBus<Data = any, Events extends EventsList = {}, ServerMethods
   public readonly path: string[];
   public handlers: Record<string, (...args: any[]) => any | Promise<any>> = {};
   private client: Client;
-  private _data: any = null;
+  private _data: Data = null as any;
   private _eventListeners: Map<string, ((...args: any[]) => void)[]> = new Map();
-  private _dataListeners: ((data: any) => void)[] = [];
+  private _dataListeners: ((data: Data) => void)[] = [];
 
   constructor(client: Client, path: string[]) {
     this.client = client;
@@ -492,7 +498,7 @@ export class ClientBus<Data = any, Events extends EventsList = {}, ServerMethods
     }
   }
 
-  _updateData(data: any): void {
+  _updateData(data: Data): void {
     this._data = data;
     for (const cb of [...this._dataListeners]) {
       try {
@@ -507,7 +513,7 @@ export class ClientBus<Data = any, Events extends EventsList = {}, ServerMethods
     this._eventListeners.clear();
     this._dataListeners = [];
     this.handlers = {};
-    this._data = null;
+    this._data = null as any;
   }
 }
 
@@ -537,9 +543,9 @@ export const defaultClient = getClient();
  *
  * @param path 路径数组（如 `['app', 'users']`）
  * @param defaultData 该路径数据到达前的默认值
- * @returns `[ClientBus | null, T]`
+ * @returns `[ClientBus | null, Data]`
  */
-export function useClientBus<T, R extends ClientBusI<T>>(path: ClientBusRef<R>, defaultData: T): [R | null, T] {
+export function useClientBus<R extends ClientBusI>(path: ClientBusRef<R>, defaultData: BusData<R>): [ClientBusHandle<R> | null, BusData<R>] {
   // 调用方经常直接传字面量或每次渲染新建的数组（例如从服务端 modules 数据里取 path）。
   // 若直接依赖 path 引用，父组件每次重渲染都会 detach + attach，既会清空监听器，
   // 也会和同一 path 的其他使用者互相影响。这里用内容序列化后的 key 作为订阅身份。
@@ -560,7 +566,7 @@ export function useClientBus<T, R extends ClientBusI<T>>(path: ClientBusRef<R>, 
 
   // 数据也按 key 存放：path 变化时在渲染期直接回退到新的 defaultData，
   // 不需要在 effect 里 setData，也不会出现“旧数据 + 新 bus”的中间帧。
-  const [dataState, setDataState] = useState<{ key: string; data: T }>(() => ({
+  const [dataState, setDataState] = useState<{ key: string; data: BusData<R> }>(() => ({
     key,
     data: defaultData,
   }));
@@ -582,5 +588,5 @@ export function useClientBus<T, R extends ClientBusI<T>>(path: ClientBusRef<R>, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  return [bus as any as R, data];
+  return [bus as any as ClientBusHandle<R>, data];
 }

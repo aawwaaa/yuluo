@@ -1,12 +1,12 @@
+import type { ClientBusIMemory } from "protocol"
 import { useImperativeHandle, type FC } from "react"
 import type { InstanceModuleClient } from "../../core/module"
 import { useClientBus } from "../../client"
-import type { MemoryBusData } from "./types"
 import { openRef } from "../../reg"
 
 /** detail 中显示的入口：点击后打开文件管理器式记忆窗口。 */
 const ListElement: FC<{ id: string, path: string[] }> = ({ id, path }) => {
-  const [_, data] = useClientBus<MemoryBusData>(path, {
+  const [_, data] = useClientBus<ClientBusIMemory>(path, {
     actives: [],
     checkpoint: "",
   })

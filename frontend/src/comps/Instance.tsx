@@ -1,3 +1,4 @@
+import type { ClientBusIInstance } from "protocol"
 import { useEffect, useRef, useState, type FC, type Ref, type RefObject } from "react"
 import { useClientBus } from "../client"
 
@@ -7,7 +8,7 @@ import { getWindowManager } from "../view"
 import type { InstanceModuleClientHandle } from "../core/module"
 import { IMUnknown } from "../modules/unknown"
 
-export type InstanceStatusData = {type: string, message: string, meta: any} | null
+export type { InstanceStatusData } from "protocol"
 
 type ConversationLine = {
   key: number,
@@ -32,15 +33,15 @@ const Detail: FC<{
   path: string[],
   modules: RefObject<Map<string, InstanceModuleClientHandle>>
 }> = ({path, modules}) => {
-  const [_, {agent}] = useClientBus(path, {
-    agent: null as null | string[],
-    state: "idle" as "idle" | "run",
-    modules: {} as Record<string, [string, string[]]>,
-    statusData: {type: "unknown", message: "unknown"} as InstanceStatusData
+  const [_, {agent}] = useClientBus<ClientBusIInstance>(path, {
+    agent: [],
+    state: "idle",
+    modules: {},
+    statusData: null
   })
 
   return <div className="instance-detail">
-    <a href="#" onClick={() => {openRef("agent", agent!); return false}}>Session</a>
+    <a href="#" onClick={() => {if (agent.length) openRef("agent", agent); return false}}>Session</a>
 
     {[...modules.current.entries()].map(a => a[1].listElement())}
   </div>
@@ -49,11 +50,11 @@ const Detail: FC<{
 export const Instance: FC<{
   path: string[]
 }> = ({path}) => {
-  const [bus, {state, statusData, modules}] = useClientBus(path, {
-    agent: null as null | string[],
-    state: "idle" as "idle" | "run",
-    modules: {} as Record<string, [string, string[]]>,
-    statusData: {type: "unknown", message: "unknown"} as InstanceStatusData
+  const [bus, {state, statusData, modules}] = useClientBus<ClientBusIInstance>(path, {
+    agent: [],
+    state: "idle",
+    modules: {},
+    statusData: null
   })
 
   const [value, setValue] = useState("")

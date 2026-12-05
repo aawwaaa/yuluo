@@ -1,3 +1,4 @@
+import type { ClientBusIAgentManager, ClientBusIInstanceManager } from "protocol";
 import type { FC } from "react";
 import { Instance } from "./comps/Instance";
 
@@ -7,11 +8,11 @@ import { useClientBus } from "./client";
 import { openRef } from "./reg";
 
 export const App: FC<{}> = ({}) => {
-  const [_1, {actives}] = useClientBus(["agent"], {
-    actives: [] as string[][]
+  const [_1, {actives}] = useClientBus<ClientBusIAgentManager>(["agent"], {
+    actives: []
   })
-  const [_2, {instances}] = useClientBus(["inst"], {
-    instances: [] as [name: string, path: string[]][]
+  const [_2, {instances}] = useClientBus<ClientBusIInstanceManager>(["inst"], {
+    instances: []
   })
   
   return <div id="app">
@@ -20,8 +21,8 @@ export const App: FC<{}> = ({}) => {
         <h3>Agents</h3>
         <h4>actives</h4>
         <ul>
-          {actives.map(a => <li key={a.toString()}>
-            <a onClick={() => openRef("agent", a)}>{a}</a>
+          {actives.map(a => <li key={a}>
+            <a onClick={() => openRef("agent", ["agent", a])}>{a}</a>
           </li>)}
         </ul>
         <h3>Inst</h3>
