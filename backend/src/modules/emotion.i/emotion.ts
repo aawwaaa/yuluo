@@ -1,5 +1,5 @@
+import type { ClientBusIEmotion } from "protocol";
 import { ServerApp } from "../../core/app";
-import { ClientBus } from "../../core/client";
 import { DataFileHandle } from "../../core/data";
 import { EventBus } from "../../core/event";
 import { ensureInstanceAgentSession, Instance } from "../../core/inst";
@@ -11,9 +11,7 @@ export class IMEmotion extends InstanceModule {
   event: EventBus<{
     changed: [string]
   }> = new EventBus()
-  client: ClientBus<{
-    current: string
-  }>
+  client: ClientBusIEmotion
 
   data: DataFileHandle<{
     current: string
@@ -26,7 +24,7 @@ export class IMEmotion extends InstanceModule {
   constructor(protected inst: Instance, public id: string) {
     super(inst, id)
     this.data = inst.data.file(id)
-    this.client = inst.client.child(id)
+    this.client = inst.client.child<ClientBusIEmotion>(id)
 
     this._offs.push(this.inst.agent.event.on("reset", () => {
       this.inst.agent.tools.push(IMEmotion.toolExpress)

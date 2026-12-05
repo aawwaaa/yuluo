@@ -4,7 +4,6 @@ import { loadPrompt } from "../../core/prompt";
 import { ProviderMessage } from "../../core/provider";
 import { datetimeidpath } from "../../core/util";
 import { InstanceForkOutputCaptureJob, AgentJobFactory } from "../../util/job";
-import { IMEmotion } from "../emotion.i/emotion";
 import { IMMemory, Memory } from "./memory";
 
 const KEEP_GATE = 10_000 // tokens(estimated)

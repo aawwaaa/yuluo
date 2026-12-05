@@ -1,5 +1,5 @@
+import type { ClientBusIMemory, Memory } from "protocol";
 import { ServerApp } from "../../core/app";
-import { ClientBus } from "../../core/client";
 import { DataFileHandle, DataHandle } from "../../core/data";
 import { Instance } from "../../core/inst";
 import { InstanceModule } from "../../core/module";
@@ -49,15 +49,7 @@ export const PROMPT_COMPACT = "compact"
 // Data model
 // ===========================================================================
 
-export type Memory = {
-  checkpoint: string,
-  created: number,
-  abstract: string,
-  emotion: string,
-  detail: string,
-  keep: string,
-  compact: string
-}
+export type { Memory } from "protocol";
 
 // ===========================================================================
 // Module
@@ -98,10 +90,7 @@ export class IMMemory extends InstanceModule {
   promptMemory: PromptDef<PromptConfig>
   promptCompact: PromptDef<PromptConfig>
 
-  client: ClientBus<{
-    actives: string[],
-    checkpoint: string
-  }>
+  client: ClientBusIMemory
 
   // -------------------------------------------------------------------------
   // Lifecycle
@@ -110,7 +99,7 @@ export class IMMemory extends InstanceModule {
   constructor(protected inst: Instance, public id: string) {
     super(inst, id)
     this.data = inst.data.child(id)
-    this.client = inst.client.child(id)
+    this.client = inst.client.child<ClientBusIMemory>(id)
 
     this.moduleData = this.data.file("_module")
     this.database = new MemoryDatabase(this.data.child("_database"))

@@ -1,5 +1,5 @@
+import type { ClientBusIAgent, ClientBusIAgentManager } from "protocol";
 import { ServerApp } from "./app";
-import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
 import { AgentSessionModule } from "./module";
@@ -24,9 +24,7 @@ export class AgentManager {
   actives: Set<string> = new Set()
 
   default: (id: string) => AgentSession;
-  client: ClientBus<{
-    actives: string[][]
-  }>
+  client: ClientBusIAgentManager
 
   constructor(app: ServerApp) {
     this.app = app
@@ -34,7 +32,7 @@ export class AgentManager {
     this.moduleData = this.data.file("_module")
 
     this.default = this.register("default", AgentSession)
-    this.client = app.root.child("agent")
+    this.client = app.root.child<ClientBusIAgentManager>("agent")
   }
 
   load(id: string): AgentSession {
@@ -121,7 +119,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   id: string
   constructor(protected manager: AgentManager, id: string) {
     this.id = id
-    this.client = manager.client.child(id)
+    this.client = manager.client.child<ClientBusIAgent>(id)
     manager.cache.set(id, new WeakRef(this))
 
     this.client.handle("debug.next", async () => {
@@ -141,7 +139,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       this.handleReset()
     })
   }
-  client: ClientBus
+  client: ClientBusIAgent
   event = new EventBus<Event>()
 
   context: Message<Meta>[] = []

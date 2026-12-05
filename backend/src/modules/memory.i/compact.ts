@@ -3,7 +3,6 @@ import { InstanceAgentSessionFork } from "../../core/inst"
 import { loadPrompt } from "../../core/prompt"
 import { datetimeidpath } from "../../core/util"
 import { AgentJobFactory, InstanceForkWithToolsOutputCaptureJob } from "../../util/job"
-import { IMEmotion } from "../emotion.i/emotion"
 import { formatMemoryMarkdown } from "./memorize"
 import { IMMemory, Memory } from "./memory"
 

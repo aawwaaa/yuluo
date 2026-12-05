@@ -1,6 +1,6 @@
+import type { ClientBusIInstance, ClientBusIInstanceManager, InstanceStatusData } from "protocol";
 import { AgentSession, AgentSessionBasePersist } from "./agent";
 import { ServerApp } from "./app";
-import { ClientBus } from "./client";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
 import { InstanceModule } from "./module";
@@ -14,17 +14,12 @@ type InstPersist = {
   agentInited: boolean
 }
 
-export type InstanceStatusData = {type: string, message: string, meta: any} | null
+export type { InstanceStatusData } from "protocol";
 
 export class Instance {
   agent!: InstanceAgentSession
   agentInited: boolean = false
-  client: ClientBus<{
-    agent: string[],
-    state: string,
-    modules: Record<string, [type: string, path: string[]]>,
-    statusData: InstanceStatusData
-  }>
+  client: ClientBusIInstance
 
   id: string
   data: DataHandle
@@ -42,7 +37,7 @@ export class Instance {
 
   constructor(public manager: InstanceManager, id: string) {
     this.id = id
-    this.client = manager.client.child(id)
+    this.client = manager.client.child<ClientBusIInstance>(id)
     this.data = manager.data.child(id)
     this.instData = this.data.file("_inst")
 
@@ -269,9 +264,7 @@ export class InstanceManager {
     instances: string[]
   }>
   
-  client: ClientBus<{
-    instances: [name: string, path: string[]]
-  }>
+  client: ClientBusIInstanceManager
 
   type: (id: string) => InstanceAgentSession
   insts: Map<string, Instance> = new Map()
@@ -289,7 +282,7 @@ export class InstanceManager {
     this.data = app.data.child("inst")
     this.moduleData = this.data.file("_module")
 
-    this.client = app.root.child("inst")
+    this.client = app.root.child<ClientBusIInstanceManager>("inst")
 
     this.type = app.agent.register("inst", InstanceAgentSession)
     this.registerTool()
@@ -336,7 +329,7 @@ export class InstanceManager {
     if (!nosave)
       this.saveModule()
     this.client.push({
-      instances: Array.from(this.insts.entries()).map(([k, v]) => [k, v.client.path])
+      instances: Array.from(this.insts.entries()).map(([k, v]) => [k, v.client.path] as [string, string[]])
     })
   }
 

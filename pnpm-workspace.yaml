@@ -1,5 +1,9 @@
 packages:
   - 'frontend/'
   - 'backend/'
+  - 'protocol/'
 allowBuilds:
   esbuild: true
+  onnxruntime-node: true
+  protobufjs: true
+  sharp: true

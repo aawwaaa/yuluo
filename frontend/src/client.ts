@@ -1,21 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- 传输层承载任意 JSON 数据 */
+import type { ServerMessage, ClientMessage, ClientBusI, EventsList, MethodsList, ClientBusRef } from "protocol";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-
-// ======================== 消息类型定义 ========================
-
-export type ClientMessage =
-  | { type: "result"; id: string; isError: true; error: any }
-  | { type: "result"; id: string; isError: false; data: any }
-  | { type: "invoke"; id: string; path: string[]; name: string; args: any[] }
-  | { type: "attach"; path: string[] }
-  | { type: "detach"; path: string[] };
-
-export type ServerMessage =
-  | { type: "event"; path: string[]; event: string; args: any[] }
-  | { type: "data"; path: string[]; data: any }
-  | { type: "result"; id: string; isError: true; error: any }
-  | { type: "result"; id: string; isError: false; data: any }
-  | { type: "call"; id: string; path: string[]; name: string; args: any[] };
 
 // ======================== 内部工具 ========================
 
@@ -383,7 +368,7 @@ export class Client {
 
 // ======================== ClientBus 类 ========================
 
-export class ClientBus {
+export class ClientBus<Data = any, Events extends EventsList = {}, ServerMethods extends MethodsList = {}, ClientMethods extends MethodsList = {}> implements ClientBusI<Data, Events, ServerMethods, ClientMethods> {
   public readonly path: string[];
   public handlers: Record<string, (...args: any[]) => any | Promise<any>> = {};
   private client: Client;
@@ -397,13 +382,22 @@ export class ClientBus {
     this.path = [...path];
   }
 
+  child<T extends ClientBusI>(_name: string): T {
+    throw new Error("This is clientside!")
+  }
+
   // ---------- 事件监听 ----------
+
+  emit<K extends keyof Events>(_event: K, ..._args: Events[K]): void {
+    throw new Error("This is clientside!")
+  }
 
   /**
    * 监听服务端推送的事件。
    * @param event 事件名称
    * @param callback 回调函数，参数为事件携带的数据
    */
+  on<K extends keyof Events>(event: K, callback: (...args: Events[K]) => void): () => void;
   on(event: string, callback: (...args: any[]) => void): () => void {
     if (!this._eventListeners.has(event)) {
       this._eventListeners.set(event, []);
@@ -423,6 +417,7 @@ export class ClientBus {
    * 监听服务端推送的数据更新。
    * 如果当前已有缓存数据，会立即调用回调。
    */
+  onData(callback: (data: Data) => void): () => void;
   onData(callback: (data: any) => void): () => void {
     this._dataListeners.push(callback);
     if (this._data !== null && this._data !== undefined) {
@@ -441,13 +436,26 @@ export class ClientBus {
   // ---------- 方法调用 ----------
 
   /** 调用远程方法（服务端）。 */
+  invoke<K extends keyof ServerMethods>(method: K, ...args: Parameters<ServerMethods[K]>): ReturnType<ServerMethods[K]>;
   invoke(method: string, ...args: any[]): Promise<any> {
     return this.client.invoke(this.path, method, args);
   }
 
   /** 注册本地方法，供服务端调用。 */
-  handle(method: string, handler: (...args: any[]) => any | Promise<any>): void {
+  func<K extends keyof ClientMethods>(method: K, cb: ClientMethods[K]): void;
+  func(method: string, handler: (...args: any[]) => any | Promise<any>): void {
     this.handlers[method] = handler;
+  }
+
+  push(_data: Data): void {
+    throw new Error("This is clientside!")
+  }
+  sync(): void {}
+  handle<K extends keyof ServerMethods>(_method: K, _cb: ServerMethods[K]): void {
+    throw new Error("This is clientside!")
+  }
+  call<K extends keyof ClientMethods>(_method: K, ..._args: Parameters<ClientMethods[K]>): ReturnType<ClientMethods[K]> {
+    throw new Error("This is clientside!")
   }
 
   // ---------- 数据访问 ----------
@@ -466,6 +474,7 @@ export class ClientBus {
   detach(): void {
     this.client.detach(this.path);
   }
+  remove(): void {}
 
   // ---------- 内部方法（供 Client 调用） ----------
 
@@ -530,7 +539,7 @@ export const defaultClient = getClient();
  * @param defaultData 该路径数据到达前的默认值
  * @returns `[ClientBus | null, T]`
  */
-export function useClientBus<T>(path: string[], defaultData: T): [ClientBus | null, T] {
+export function useClientBus<T, R extends ClientBusI<T>>(path: ClientBusRef<R>, defaultData: T): [R | null, T] {
   // 调用方经常直接传字面量或每次渲染新建的数组（例如从服务端 modules 数据里取 path）。
   // 若直接依赖 path 引用，父组件每次重渲染都会 detach + attach，既会清空监听器，
   // 也会和同一 path 的其他使用者互相影响。这里用内容序列化后的 key 作为订阅身份。
@@ -573,5 +582,5 @@ export function useClientBus<T>(path: string[], defaultData: T): [ClientBus | nu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  return [bus, data];
+  return [bus as any as R, data];
 }

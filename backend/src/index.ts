@@ -38,7 +38,7 @@ IMIdentity.register(app)
 IMEmotion.register(app)
 IMMemory.register(app)
 
-const testTool = app.tool.register(simpleTool<{
+app.tool.register(simpleTool<{
   test: string
 }>({
   name: "test",

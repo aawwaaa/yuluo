@@ -35,6 +35,9 @@ importers:
       openai:
         specifier: ^7.8.0
         version: 7.8.0(ws@8.21.3)(zod@4.5.2)
+      protocol:
+        specifier: link:../protocol
+        version: link:../protocol
       tsx:
         specifier: ^4.23.12
         version: 4.23.12
@@ -44,6 +47,9 @@ importers:
 
   frontend:
     dependencies:
+      protocol:
+        specifier: link:../protocol
+        version: link:../protocol
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -99,6 +105,8 @@ importers:
       vite:
         specifier: ^8.2.2
         version: 8.2.2(@types/node@24.13.3)(esbuild@0.28.2)(tsx@4.23.12)
+
+  protocol: {}
 
 packages:
 

@@ -1,19 +1,5 @@
 import WebSocket from "ws"
-
-type ClientMessage = 
-  | { type: "result", id: string, isError: true, error: any }
-  | { type: "result", id: string, isError: false, data: any }
-  | { type: "invoke", id: string, path: string[], name: string, args: any[] }
-  | { type: "attach", path: string[] }
-  | { type: "detach", path: string[] }
-
-type ServerMessage =
-  | { type: "event", path: string[], event: string, args: any[] }
-  | { type: "data", path: string[], data: any}
-  | { type: "result", id: string, isError: true, error: any }
-  | { type: "result", id: string, isError: false, data: any }
-  | { type: "call", id: string, path: string[], name: string, args: any[] }
-  | { type: "ping" }
+import type { ClientBusI, ClientMessage, EventsList, MethodsList, ServerMessage } from "protocol"
 
 export class Client {
   websocket: WebSocket | null = null
@@ -85,8 +71,9 @@ export class Client {
 
   close() {
     for (const a of this.listeners) {
-      a.detach()
-      a.client = null
+      a.detach(this)
+      a.clients.delete(this)
+      a.activeClient = null
     }
     this.websocket?.close()
     this.listeners.clear()
@@ -98,8 +85,9 @@ export class Client {
     // 订阅是幂等的：客户端重连后会重新发送 attach，
     // 这里只补发一次当前数据，不重复累加引用（引用计数在客户端完成）。
     if (!this.listeners.has(bus)) {
-      bus.client = this
-      bus.attach()
+      bus.activeClient = this
+      bus.attach(this)
+      bus.clients.add(this)
       this.listeners.add(bus)
     }
     bus.sync()
@@ -109,8 +97,9 @@ export class Client {
     // （bus.detach() 可能被子类用作清理钩子）。
     if (!this.listeners.has(bus)) return
     this.listeners.delete(bus)
-    bus.detach()
-    bus.client = null
+    bus.detach(this)
+    bus.clients.delete(this)
+    bus.activeClient = null
   }
 
   sendMessage(msg: ServerMessage) {
@@ -139,58 +128,76 @@ export class Client {
   }
 }
 
-export class ClientBus<D = any> {
+export class ClientBus<Data = any, Events extends EventsList = {}, ServerMethods extends MethodsList = {}, ClientMethods extends MethodsList = {}> implements ClientBusI<Data, Events, ServerMethods, ClientMethods> {
   path: string[] = []
-  client: Client | null = null
-  _data: D = null as any
+  activeClient: Client | null = null
+  clients: Set<Client> = new Set()
+  _data: Data = null as any
 
   childs: Record<string, ClientBus> = {}
   parent: ClientBus | null = null
 
   handlers: Record<string, Function> = {}
 
-  child(name: string) {
+  child<T extends ClientBusI = ClientBusI>(name: string): T {
     const bus = new ClientBus()
     this.childs[name] = bus
     bus.path = [...this.path, name]
-    return bus
+    return bus as any as T
   }
   remove() {
     delete this.parent?.childs[this.path[this.path.length - 1]]
-    this.client?.detach(this)
+    this.clients.forEach(c => c.detach(this))
   }
 
-  resolve(path: string[]): ClientBus | null {
+  resolve(path: string[]): any {
     if (path.length == 0) return this
     return this.childs[path[0]]?.resolve(path.slice(1))
   }
 
-  attach() {
-    this.client?.data(this.path, this._data)
+  attach(client: Client) {
+    client.data(this.path, this._data)
   }
-  detach() {
+  detach(_client: Client) {
 
   }
 
-  emit(event: string, ...args: any) {
-    this.client?.emit(this.path, event, args)
+  emit<K extends keyof Events>(event: K, ...args: Events[K]): void;
+  emit(event: string | number | Symbol, ...args: any) {
+    this.clients.forEach(c => c.emit(this.path, event.toString(), args))
+  }
+  on<K extends keyof Events>(_event: K, _callback: (...args: Events[K]) => void): () => void {
+    throw new Error("This is serverside!")
   }
 
+  data(data: Data): void;
   data(data: any) {
     this._data = data
   }
   sync() {
-    this.client?.data(this.path, this._data)
+    this.clients.forEach(c => c.data(this.path, this._data))
   }
-  push(data: any) {
+  push(data: Data) {
     this.data(data)
     this.sync()
   }
-  
-  handle(method: string, cb: (...args: any) => void | Promise<any | void>) {
-    this.handlers[method] = cb
+  onData(_callback: (data: Data) => void): () => void {
+    throw new Error("This is serverside!")
   }
-  async call(method: string, ...args: any): Promise<any | void> {
-    return this.client?.call(this.path, method, args)
+  
+  handle<K extends keyof ServerMethods>(method: K, cb: ServerMethods[K]): void;
+  handle(method: string | number | Symbol, cb: (...args: any) => void | Promise<any | void>) {
+    this.handlers[method.toString()] = cb
+  }
+  call<K extends keyof ClientMethods>(method: K, ...args: Parameters<ClientMethods[K]>): ReturnType<ClientMethods[K]>;
+  call(method: string | number | Symbol, ...args: any): any {
+    return this.activeClient?.call(this.path, method.toString(), args)
+  }
+
+  func<K extends keyof ClientMethods>(_method: K, _cb: ClientMethods[K]): void {
+    throw new Error("This is serverside!")
+  }
+  invoke<K extends keyof ServerMethods>(_method: K, ..._args: Parameters<ServerMethods[K]>): ReturnType<ServerMethods[K]> {
+    throw new Error("This is serverside!")
   }
 }
