@@ -1,0 +1,78 @@
+import { Theme } from "../theme.slint";
+
+export component Composer inherits Rectangle {
+    in-out property <string> draft;
+    callback send();
+    callback activity();
+
+    height: 48px;
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        input-area := Rectangle {
+            horizontal-stretch: 1;
+            height: 32px;
+            background: Theme.bg-elevated;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.primary : Theme.border;
+
+            // 点在留白/占位符上也能聚焦输入框
+            TouchArea {
+                clicked => { input.focus(); }
+            }
+
+            input := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                vertical-alignment: center;
+                text <=> root.draft;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                single-line: true;
+                selection-background-color: Theme.primary;
+                selection-foreground-color: Theme.text-inverse;
+                edited => { root.activity(); }
+                accepted => { root.send(); }
+            }
+
+            if root.draft == "" : Text {
+                x: 8px;
+                width: parent.width - 16px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: "Type message here...";
+                color: Theme.text-muted;
+                font-size: Theme.text-sm;
+            }
+        }
+
+        send-button := Rectangle {
+            width: 60px;
+            height: 32px;
+            background: send-area.pressed ? Theme.primary-dark : Theme.primary;
+            border-radius: Theme.radius-md;
+
+            Text {
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                text: "发送";
+                color: Theme.text-inverse;
+                font-size: Theme.text-sm;
+            }
+
+            send-area := TouchArea {
+                clicked => { root.send(); }
+            }
+        }
+    }
+
+    public function focus-input() { input.focus(); }
+    public function clear-input-focus() { input.clear-focus(); }
+}

@@ -1,0 +1,65 @@
+import { Theme } from "../theme.slint";
+
+export component StatusBar inherits Rectangle {
+    in property <bool> running: false;
+    in property <string> status-type: "";
+    in property <string> status-message: "";
+    callback open-detail();
+
+    height: 24px;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        tag := Rectangle {
+            height: 18px;
+            width: tag-text.preferred-width + 12px;
+            background: root.running ? Theme.primary : transparent;
+            border-width: root.running ? 0px : 1px;
+            border-color: Theme.border;
+            border-radius: 2px;
+
+            tag-text := Text {
+                text: root.running ? "Run" : "Idle";
+                color: root.running ? Theme.text-inverse : Theme.text-secondary;
+                font-size: Theme.text-xs;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        status-text := Text {
+            text: root.status-type + (root.status-type != "" && root.status-message != "" ? " · " : "") + root.status-message;
+            color: Theme.text-muted;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            visible: root.status-type != "" || root.status-message != "";
+        }
+
+        Rectangle {
+            width: detail-text.preferred-width + 4px;
+            height: 18px;
+
+            detail-text := Text {
+                text: "Detail";
+                color: Theme.primary-light;
+                font-size: Theme.text-xs;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            TouchArea {
+                clicked => { root.open-detail(); }
+            }
+        }
+    }
+}

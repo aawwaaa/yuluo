@@ -1,0 +1,96 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+pub fn path_key(path: &[String]) -> String {
+    path.join(",")
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ClientMessage {
+    Attach {
+        path: Vec<String>,
+    },
+    Detach {
+        path: Vec<String>,
+    },
+    Invoke {
+        id: String,
+        path: Vec<String>,
+        name: String,
+        args: Vec<Value>,
+    },
+    Result {
+        id: String,
+        #[serde(rename = "isError")]
+        is_error: bool,
+        data: Option<Value>,
+        error: Option<Value>,
+    },
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ServerMessage {
+    Event {
+        path: Vec<String>,
+        event: String,
+        args: Vec<Value>,
+    },
+    Data {
+        path: Vec<String>,
+        data: Value,
+    },
+    Result {
+        id: String,
+        #[serde(rename = "isError", default)]
+        is_error: bool,
+        #[serde(default)]
+        data: Option<Value>,
+        #[serde(default)]
+        error: Option<Value>,
+    },
+    Call {
+        id: String,
+        path: Vec<String>,
+        name: String,
+        args: Vec<Value>,
+    },
+    Ping,
+}
+
+/// `["inst", "linghe"]` 的 data 形状，对应 protocol/base.ts 的 ClientBusIInstance。
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InstanceData {
+    pub agent: Vec<String>,
+    /// "idle" / "run"；未知值按 run 展示，所以留着 String。
+    pub state: String,
+    pub modules: BTreeMap<String, InstanceModuleRef>,
+    pub status_data: Option<StatusData>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// 线上形态：{"emotion": ["emotion", ["inst","linghe","modules","emotion"]]}
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct InstanceModuleRef(pub String, pub Vec<String>);
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatusData {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub message: String,
+    pub meta: Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct InstanceMessage {
+    pub role: String,
+    pub content: String,
+}

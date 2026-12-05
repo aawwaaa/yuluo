@@ -1,38 +1,59 @@
-# Slint Rust Template
+# yuluo Client（Rust + Slint）
 
-A template for a Rust application that's using [Slint](https://slint.rs/) for the user interface.
+yuluo 的桌面客户端，当前实现 **Instance 窗口**（桌宠形态）。
 
-## About
+## 已实现
 
-This template helps you get started developing a Rust application with Slint as toolkit
-for the user interface. It demonstrates the integration between the `.slint` UI markup and
-Rust code, how to react to callbacks, get and set properties, and use basic widgets.
+- 通过 WebSocket（`ws://127.0.0.1:5172/api/ws`）连接实例服务，订阅 `["inst", <name>]` 的 data/event。
+- 桌宠窗口：无边框、置顶、右下角贴角、被动态半透明/鼠标穿透、激活态显示输入区与状态栏。
+- `Super+Shift+Y` 切换被动/激活；Esc 或 15s 无操作回被动；失活时恢复先前 X11 焦点。
+- 消息渲染：user 右侧主色气泡、instance/other 左侧深色气泡、info 灰色小字；连续同角色只显示一次标签；自动贴底。
+- 发送：输入框 + 发送按钮/Enter，调用 `invoke("message", [text])`；失败时恢复草稿并提示。
+- 位置持久化：距右下角的 offset 保存到 `window-state.toml`，重启恢复并 clamp 到 `_NET_WORKAREA`。
+- 配置：`~/.config/yuluo-client/config.toml`（见下）。
+- `pet.enabled = false` 时以普通原生窗口启动（用于没有桌宠的场景）。
 
-## Usage
+## 未实现
 
-1. Install Rust by following its [getting-started guide](https://www.rust-lang.org/learn/get-started).
-   Once this is done, you should have the `rustc` compiler and the `cargo` build system installed in your `PATH`.
-2. Download and extract the [ZIP archive of this repository](https://github.com/slint-ui/slint-rust-template/archive/refs/heads/main.zip).
-3. Rename the extracted directory and change into it:
-    ```
-    mv slint-rust-template-main my-project
-    cd my-project    
-    ```
-4. Build with `cargo`:
-    ```
-    cargo build
-    ```
-5. Run the application binary:
-    ```
-    cargo run
-    ```
+Dashboard / AgentSession / Memory / Module Detail / Settings / 托盘 / 通知投递 / 多视图 WindowManager。Detail 按钮目前给出“尚未实现”提示。
 
-We recommend using an IDE for development, along with our [LSP-based IDE integration for `.slint` files](https://github.com/slint-ui/slint/blob/master/tools/lsp/README.md). You can also load this project directly in [Visual Studio Code](https://code.visualstudio.com) and install our [Slint extension](https://marketplace.visualstudio.com/items?itemName=Slint.slint).
+## 构建与运行
 
-## Next Steps
+要求 Linux X11（XWayland 可用）。winit 后端被强制为 X11。
 
-We hope that this template helps you get started, and that you enjoy exploring making user interfaces with Slint. To learn more
-about the Slint APIs and the `.slint` markup language, check out our [online documentation](https://slint.dev/docs).
+```sh
+cd client
+cargo build
+cargo run
+```
 
-Don't forget to edit this readme to replace it by yours, and edit the `name =` field in `Cargo.toml` to match the name of your
-project.
+开发时可以用实时预览（改 `.slint` 后自动重载，见 `AGENTS.md`）：
+
+```sh
+SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
+```
+
+调试：debug 构建下设置 `YULUO_DEBUG_ACTIVE=1` 可直接以激活态启动。
+
+## 配置
+
+`~/.config/yuluo-client/config.toml`：
+
+```toml
+[connection]
+url = "ws://127.0.0.1:5172/api/ws"
+
+[pet]
+enabled = true
+pinned_instance = "linghe"   # inst 名，路径为 ["inst", "linghe"]
+passive_opacity = 0.55
+auto_passive_secs = 15       # 0 = 不自动回被动
+width = 380
+height = 560
+margin = 16
+max_lines = 500
+click_through = true
+monitor = "primary"
+```
+
+窗口位置保存在同目录的 `window-state.toml`。

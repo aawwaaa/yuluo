@@ -1,0 +1,37 @@
+import { ConversationLine } from "../models.slint";
+import { MessageRow } from "message-row.slint";
+
+export component Conversation inherits Rectangle {
+    in property <[ConversationLine]> lines;
+    callback activity();
+    callback scroll-position(bool);
+
+    vertical-stretch: 1;
+    min-height: 0px;
+    clip: true;
+
+    property <bool> at-bottom: flick.content-height + flick.content-y - flick.height < 50px;
+
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+
+        flicked => {
+            root.activity();
+            root.scroll-position(root.at-bottom);
+        }
+
+        body := VerticalLayout {
+            y: max(0px, parent.height - self.preferred-height);
+            width: parent.width;
+            padding: 8px;
+            spacing: 6px;
+
+            for item in root.lines : MessageRow { line: item; }
+        }
+    }
+
+    public function scroll-to-bottom() {
+        flick.content-y = -max(0px, flick.content-height - flick.height);
+    }
+}

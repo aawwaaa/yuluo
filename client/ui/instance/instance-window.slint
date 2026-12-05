@@ -1,0 +1,116 @@
+import { Theme } from "../theme.slint";
+import { ConversationLine } from "../models.slint";
+import { Conversation } from "conversation.slint";
+import { StatusBar } from "status-bar.slint";
+import { Composer } from "composer.slint";
+
+export component InstanceWindow inherits Window {
+    in property <bool> pet: true;
+    in property <bool> active: false;
+    in property <bool> compositing: true;
+    in property <float> passive-opacity: 0.55;
+    in property <[ConversationLine]> lines;
+    in property <bool> running: false;
+    in property <string> status-type: "";
+    in property <string> status-message: "";
+    in-out property <string> draft: "";
+    in property <string> error-text: "";
+    in property <string> title-text: "inst@";
+
+    callback send();
+    callback drag-window();
+    callback open-detail();
+    callback activity();
+    callback request-passive();
+    callback scroll-position(bool);
+
+    title: title-text;
+    no-frame: pet;
+    always-on-top: pet;
+    background: transparent;
+
+    FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.request-passive(); EventResult.accept }
+            else { EventResult.reject }
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: root.compositing
+                ? Theme.bg.with-alpha(root.pet && !root.active ? root.passive-opacity : 1.0)
+                : Theme.bg;
+            border-width: root.pet ? 1px : 0px;
+            border-color: Theme.border;
+            border-radius: root.compositing && root.pet ? Theme.radius-lg : 0px;
+            clip: true;
+
+            VerticalLayout {
+                if root.pet && root.active : Rectangle {
+                    height: 24px;
+
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 100%;
+                        text: root.title-text;
+                        color: Theme.text-muted;
+                        font-size: Theme.text-xs;
+                        vertical-alignment: center;
+                    }
+
+                    TouchArea {
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.down) { root.drag-window(); EventResult.accept }
+                            else { EventResult.reject }
+                        }
+                    }
+                }
+
+                conversation := Conversation {
+                    lines: root.lines;
+                    activity => { root.activity(); }
+                    scroll-position(position) => { root.scroll-position(position); }
+                }
+
+                StatusBar {
+                    visible: root.active || !root.pet;
+                    running: root.running;
+                    status-type: root.status-type;
+                    status-message: root.status-message;
+                    open-detail => { root.open-detail(); }
+                }
+
+                composer := Composer {
+                    visible: root.active || !root.pet;
+                    draft <=> root.draft;
+                    activity => { root.activity(); }
+                    send => { root.send(); }
+                }
+
+                if root.error-text != "" : Rectangle {
+                    height: 24px;
+
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 100%;
+                        text: root.error-text;
+                        color: Theme.accent-red;
+                        font-size: Theme.text-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+
+    public function focus-input() { composer.focus-input(); }
+    public function clear-input-focus() { composer.clear-input-focus(); }
+    public function scroll-to-bottom() { conversation.scroll-to-bottom(); }
+}

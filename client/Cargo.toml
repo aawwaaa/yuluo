@@ -1,15 +1,31 @@
 [package]
-name = "slint-rust-template"
+name = "yuluo-client"
 version = "0.1.0"
 edition = "2024"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
 [dependencies]
-slint = "1.19.0"
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "unstable-winit-030",
+    "renderer-femtovg",
+    "compat-1-2",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio-tungstenite = "0.28"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+x11rb = { version = "0.13", features = ["randr"] }
+raw-window-handle = "0.6"
+global-hotkey = "0.7"
 
 [build-dependencies]
-slint-build = "1.19.0"
+slint-build = "1.19"
+
+[dev-dependencies]
+i-slint-compiler = "1.19"
 
 [profile.release]
 codegen-units = 1

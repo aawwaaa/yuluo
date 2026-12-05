@@ -1,0 +1,8 @@
+export enum InstanceRole { user, instance, info, other }
+
+export struct ConversationLine {
+    role: InstanceRole,
+    label: string,
+    content: string,
+    show-role: bool,
+}
