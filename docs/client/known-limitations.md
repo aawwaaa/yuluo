@@ -1,0 +1,125 @@
+# 未实现项、技术债与风险
+
+本文是当前实现的“诚实清单”。行为说明见 [instance-window.md](instance-window.md)，计划中的完整方案见 `client/client-rust-slint-plan.md`（其顶部也有状态说明）。
+
+## 1. 已具备的能力
+
+- Instance 窗口 pet/normal 两种壳；
+- WS 连接、attach/detach、invoke message、data/message 事件、重连、心跳；
+- 消息模型/角色分组/气泡/info/自动贴底/裁剪；
+- 被动/激活状态机、全局热键、Esc、15s 自动回被动；
+- X11 贴角、鼠标穿透、焦点恢复、合成器检测降级；
+- 配置与窗口 offset 持久化；
+- 用 stub 和真实窗口做过手工验证（见 development.md）。
+
+## 2. 当前工作树备注（2026-12-06）
+
+提交 `127a989 client: instance` 之后，工作树里有两处未提交的 UI 调整：
+
+1. `client/ui/instance/composer.slint` 的 `send-button` 整块被注释：
+   - UI 上没有“发送”按钮，只能按 Enter 发送；
+   - 回调与 Rust 逻辑仍然存在，恢复方法见 [maintenance.md](maintenance.md#25-恢复发送按钮)；
+   - `client/README.md` 仍写着“发送按钮”，与当前 UI 不一致。
+2. `client/ui/instance/message-row.slint` 的 user 气泡文字色从 `Theme.text-inverse` 改为 `Theme.text`：
+   - 当前是浅色字配主色渐变背景；
+   - frontend 的 `.role-user .bubble` 用的是 `--color-text-inverse`（深色字）；
+   - 若要求与 frontend 完全一致，需要改回去。
+
+文档按这两处实际状态描述。提交代码前请决定保留/恢复，并同步 README 与本文。
+
+## 3. 功能缺口
+
+| 缺口 | 当前行为 | 影响 | 备注 |
+| --- | --- | --- | --- |
+| Detail 窗口 | 点击 Detail 只显示 3s 错误“Detail 窗口尚未实现” | 无法查看 modules/agent | `InstanceData.agent/modules` 已解析但未用 |
+| 模块 UI | 主窗口不渲染 modules | 与 frontend 当前空模块行为一致，但功能缺失 | 需要模块注册/窗口 |
+| 通知 | 没有通知投递 | 被动时新 instance 消息无桌面提醒 | 设计稿的 §7.13 未实现 |
+| 托盘 | 没有托盘菜单 | pet 壳没有显示/退出入口 | 设计稿的系统集成未实现 |
+| 单实例 | 未实现 | 多次启动会创建多个进程/连接 | 依赖 `single-instance`，当前无依赖 |
+| 多视图 WindowManager | 没有 `View`/`ViewFactory`/inventory | 只能显示 Instance | 设计稿的大部分架构未落地 |
+| normal 窗口几何持久化 | 只保存 pet offset | normal 重启后位置/大小丢失 | 设计稿有 `window-state.instance.*` |
+| 任务栏/粘性 hints | `pet.show_in_taskbar` 只解析，不生效 | 桌宠可能出现在任务栏/alt-tab | 需要 EWMH client message |
+| Wayland 原生 | 强制 X11 | 纯 Wayland 无法启动 | 设计稿声称 v1 X11，但依赖 XWayland |
+| `auto_reconnect` | 只解析，不生效 | 无法关闭自动重连 | 客户端总是重连 |
+| 通知/设置等配置 | 未实现 | `config.toml` 只有 connection/pet | 见 configuration.md |
+
+## 4. 技术债
+
+| 项 | 位置 | 说明 |
+| --- | --- | --- |
+| 单 path 订阅 | `InstanceView` 只保存一个 `path_key` | 多窗口/多实例需要 Bus 或 key 集合 |
+| 无引用计数 | client 的 `attached` 是简单集合 | 两个窗口共享 path 时，一个 detach 会影响另一个 |
+| 成功结果丢弃 | `connection.rs` 的 `pending` 只存 tag | 无法实现需要返回值的 invoke |
+| 服务端 call 无 handler | 一律回 `No handler` | 后端依赖客户端回调的功能不可用 |
+| path_key 用逗号拼接 | `protocol::path_key` | 路径元素含逗号会冲突；frontend 用 JSON |
+| 33ms 轮询 | `InstanceView::start_timers/pump` | 消息最多延迟 33ms；空闲也在跑 Timer |
+| 无虚拟化 | `Conversation` 的 `Flickable` | 行数大时布局成本线性增长；靠 `max_lines` 限制 |
+| 无自动化测试 | 全仓库 | 手工验收为主 |
+| 无日志框架 | 全仓库 `eprintln!` | 没有级别/目标/结构化字段 |
+| 配置只读一次 | `Config::load` | 没有热重载 |
+| 无配置部分合并 | 解析失败回退全部默认 | 一个拼写错误会丢掉其他有效字段 |
+| 无 TLS/鉴权 | `tokio-tungstenite` 默认 | 只支持 `ws://`，没有 header/token 注入 |
+| 无历史/重放 | `append_message` 只追加进程内模型 | 重连/重启看不到旧消息 |
+| 无消息 markdown | `TextInput`/Text 纯文本 | 链接、代码块不渲染 |
+| 无附件/图片 | 协议 `message` 只有 role/content | 与 Instance 协议一致 |
+| 无最小/最大尺寸约束 | 窗口 `set_size` 后交给 WM | normal 可能被缩得很小 |
+| `meta`/`agent` 未使用 | `InstanceData` | 为 Detail 预留 |
+| 无 monitor 热插拔监听 | 只在 Resized/ScaleFactorChanged 重算 | 拔插显示器后可能位置不对，重启最稳 |
+| 无字体打包 | `ui/theme.slint` | 等宽标签依赖系统字体 |
+| 无无障碍适配 | Slint 组件 | 未设置 accessible 角色/文本 |
+
+## 5. 平台与运行时风险
+
+| 风险 | 影响 | 现有应对/备注 |
+| --- | --- | --- |
+| 强制 X11 | 纯 Wayland 启动失败 | 文档明确；XWayland 可用即可 |
+| XWayland 无合成器 | 卡片不透明、无圆角，`passive_opacity` 无效 | 检测 `_NET_WM_CM_S0`，静默降级；真实 X11 验证 |
+| WM 忽略 EWMH | 拖动/置顶不工作 | 无手动拖动兜底；失败时日志 |
+| XWayland 合成输入 | 自动化拖拽测试不可靠 | 真实 X11 手工验证 |
+| 全局热键被占用 | 无法切换被动/激活 | 注册失败则以 active 启动，Esc/自动回被动禁用 |
+| 焦点恢复失败 | 被动时键盘可能被吞 | best-effort；必要时手动点其他窗口 |
+| 多显示器/缩放 | 贴角偏差 | 只处理全局 scale factor；`pet.monitor` 选显示器 |
+| `unstable-winit-030` | Slint 升级可能破坏 winit 接入 | Cargo 锁 `1.19`；升级需重跑手工验收 |
+| glibc/EGL/GPU | 启动时 MESA/EGL 警告 | 通常回退软件渲染；若窗口不显示再查驱动 |
+| 配置目录只读 | 位置不保存 | 日志提示；设置 `XDG_CONFIG_HOME` |
+
+## 6. 已知行为细节（不是 bug，但容易误解）
+
+- pet 启动后默认 passive；没有鼠标交互入口，必须用 `Super+Shift+Y` 激活。如果热键注册失败，会直接 active 启动。
+- passive 时窗口仍显示且仍置顶；透明/穿透由 compositor/hittest 控制。
+- Esc 只在 active 且 hotkey_ok 时生效；输入法可能先消费 Esc。
+- 发送允许空字符串（与 frontend 一致）。
+- 发送失败只在草稿为空时恢复上次文本。
+- Detail 的错误提示 3 秒后自动消失。
+- normal 壳的 `pet.width/height` 被忽略，固定 480×640。
+- normal 壳关闭会退出进程；pet 壳关闭只隐藏，且没有托盘可以重新显示（只能按 `Super+Shift+Y` 或重启进程）。
+- 当前没有显式“退出应用”的 UI。
+- **隐藏与 active 不是独立状态**：WM close 只隐藏，不修改 active、不停止自动回被动 Timer；从 active 隐藏后按热键会 show + passivate，从 passive 隐藏后才会 show + activate。若要统一恢复策略，需要改 `on_close_requested/toggle`。
+- 任务栏 hint 未实现，桌宠可能出现在任务栏/alt-tab。
+
+## 7. 建议路线
+
+### P0（先让现状自洽）
+
+1. 决定发送按钮去留：恢复或删除注释，并同步 README。
+2. 决定 user 气泡文字色，与 frontend 对齐或记录设计差异。
+3. 在真实 X11 会话验证拖动/置顶/合成器/焦点，而不是只看 XWayland。
+4. 补任务栏 hint 或删除 `show_in_taskbar` 配置，避免“看起来支持”。
+5. 更新 README 的“发送按钮”和“当前实现”描述。
+
+### P1（补齐 Instance 周边）
+
+1. Detail 窗口 + modules 展示（需要 path 共享/引用计数）。
+2. 通知投递（notify-rust 或 DBus）。
+3. 托盘菜单 + 退出入口。
+4. normal 窗口几何持久化。
+5. 可配置热键 / 关闭自动回被动。
+
+### P2（架构扩展）
+
+1. 引入 `WindowManager`/`ViewFactory`/inventory，支持 Dashboard 等视图。
+2. 恢复 `Bus` 引用计数与多 path 订阅；或做多 key controller。
+3. invoke 返回值/oneshot；服务端 call handler。
+4. `ListView` 虚拟化；token 流（若未来接入 AgentSession）。
+5. Wayland 原生支持（需要平台层重构）。
+6. 自动化测试：协议序列化、placement 纯函数、model 角色分组、WS 重连。
