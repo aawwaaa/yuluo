@@ -1,6 +1,6 @@
-# ClientHandle API
+# ClientBus API
 
-本文是 `client/src/client/connection.rs` 里 `ClientHandle` 的使用手册。它对应 frontend 的 `Client` / `ClientBus`，但把 Bus 的职责收进了同一个句柄：所有操作都带 `path`，所有监听器都通过 `Subscription` 管理生命周期。
+本文是 `client/src/client/connection.rs` 里 `ClientBus` / `ClientHandle` 的使用手册。用法与 frontend 的 `client.ts` 保持一致：先 `attach(path)` 拿到这个 path 的 Bus，之后数据、事件、invoke 和本地函数都挂在 Bus 上，不再反复传 `path`。连接级事件（connected / disconnected）与 `close()` 留在 `ClientHandle` 上。
 
 相关文档：
 
@@ -8,7 +8,7 @@
 - WebSocket 生命周期、重连、RPC 细节：[transport.md](transport.md)
 - 协议字段：[instance-protocol.md](../reference/instance-protocol.md)
 
-## 1. 创建与关闭
+## 1. 创建与关闭 Client
 
 ```rust
 let client = client::spawn(runtime.handle(), config.connection.url.clone());
@@ -17,33 +17,52 @@ client.close();
 ```
 
 - `spawn` 需要 tokio runtime handle；会在该 runtime 上启动唯一的 WebSocket 任务。
-- `ClientHandle` 是 `Clone` 的，可以分发给多个窗口/控制器。
+- `ClientHandle` 是 `Clone` 的，可以分发给多个窗口/控制器；它们各自 `attach` 同一个 path 时会拿到各自的 `ClientBus`，并共享同一份本地状态。
 - `close()` 会：
   - 拒绝所有未完成的 invoke；
   - 清理本地 Bus、监听器、缓存和 handler；
   - 停止自动重连；
   - 向网络任务发送 `Command::Close`。
-- 不调用 `close()` 时，最后一个 `ClientHandle` 被 Drop 后命令通道关闭，网络任务也会退出。
+- 不调用 `close()` 时，最后一个 `ClientHandle`（以及它派生出的 Bus）被 Drop 后命令通道关闭，网络任务也会退出。
 
-## 2. 订阅 path
+## 2. 获取与释放 ClientBus
 
 ```rust
-client.attach(path.clone());   // 引用计数 +1
-client.detach(path.clone());   // 引用计数 -1
+let bus = client.attach(path.clone());
 ```
 
-- 同一 path 可以被多个窗口/组件同时使用。
+`attach` 返回 path 的 `ClientBus`，同时把本地引用计数 +1。之后所有按 path 的操作都通过它完成：
+
+```rust
+let _data = bus.on_data(move |data| { /* ... */ });
+let _message = bus.on("message", move |args| { /* ... */ });
+bus.invoke("message", vec![serde_json::json!("hello")]);
+```
+
+- 同一个 path 可以被多个窗口/组件同时使用；每次 `attach` 返回一个 Bus，但底层共享同一份 data 缓存、事件监听器和本地 handler。
 - 只有引用计数从 `1 -> 0` 时才安排真正的 teardown；teardown 延迟一个 tokio 任务执行，用来合并“同一帧内 detach 后又 attach”的情况。
 - 首次 attach 会发送 `{"type":"attach"}`；引用计数归零并 teardown 后发送 `{"type":"detach"}`。
 - 重连成功后，网络任务会重放当前所有已订阅 path 的 attach。
 - 断线期间的 attach/detach 只更新本地状态，重连时自然重放。
+- `ClientBus` 不是 `Clone`：第二个使用者应自己 `attach` 一次，各自持有一个 Bus、各自释放一次引用。
+- `close()` 之后 `attach` 仍会返回 Bus，但不会真的订阅；释放它也是无操作。
+
+释放一次引用有两种等价写法：
+
+```rust
+bus.detach();   // 消耗 Bus，语义更明确
+```
+
+```rust
+drop(bus);      // RAII：Bus 离开作用域时自动释放
+```
 
 `path_key` 仍是 `path.join(",")`。它只用于本地路由，不上线；路径元素不要包含逗号。
 
 ## 3. 监听数据
 
 ```rust
-let _data = client.on_data(path.clone(), move |data| {
+let _data = bus.on_data(move |data| {
     // data: &serde_json::Value
 });
 ```
@@ -57,7 +76,7 @@ let _data = client.on_data(path.clone(), move |data| {
 同步读取缓存：
 
 ```rust
-if let Some(data) = client.data(&path) {
+if let Some(data) = bus.data() {
     // ...
 }
 ```
@@ -65,7 +84,7 @@ if let Some(data) = client.data(&path) {
 ## 4. 监听事件
 
 ```rust
-let _message = client.on(path.clone(), "message", move |args| {
+let _message = bus.on("message", move |args| {
     // args: Vec<serde_json::Value>
 });
 ```
@@ -75,49 +94,19 @@ let _message = client.on(path.clone(), "message", move |args| {
 - 回调在 tokio 线程执行；一个监听器 panic 不会影响其他监听器。
 - 同样通过 `Subscription` 管理生命周期。
 
-## 5. 连接状态与调用错误
+## 5. 调用远程方法
 
 ```rust
-let _connected = client.on_connected(|| { /* ... */ });
-
-let _disconnected = client.on_disconnected(|reason| {
-    // reason: &str
-});
-
-let _invoke_error = client.on_invoke_error(|tag, message| {
-    // tag 对应 invoke(..., Some(tag))
-});
-```
-
-- `on_connected` 每次 WebSocket 建立成功都会触发。
-- `on_disconnected` 在连接失败、断开、心跳超时、服务端关闭时触发；主动 `close()` 不触发。
-- `on_invoke_error` 只针对带 tag 的 invoke，且只在失败时触发；成功结果请用 `InvokeFuture`。
-
-## 6. 调用远程方法
-
-```rust
-let value = client
-    .invoke_value(path.clone(), "message", vec![serde_json::json!("hello")])
+let value = bus
+    .invoke("message", vec![serde_json::json!("hello")])
     .await?;
 ```
 
-完整签名：
+签名：
 
 ```rust
-pub fn invoke(
-    &self,
-    path: Vec<String>,
-    name: &str,
-    args: Vec<Value>,
-    tag: Option<&str>,
-) -> InvokeFuture;
-
-pub fn invoke_value(
-    &self,
-    path: Vec<String>,
-    name: &str,
-    args: Vec<Value>,
-) -> InvokeFuture;
+pub fn invoke(&self, name: &str, args: Vec<Value>) -> InvokeFuture;
+pub fn invoke_tagged(&self, name: &str, args: Vec<Value>, tag: &str) -> InvokeFuture;
 ```
 
 `InvokeFuture` 实现 `Future<Output = Result<Value, String>>`：
@@ -128,22 +117,22 @@ pub fn invoke_value(
 - 连接断开或 `close()` 时，所有 pending 调用都会被 reject。
 - 断线期间（任务处于退避等待）到达的 invoke 会立即以 `"WebSocket is not connected"` 失败。
 - 如果 invoke 恰好落在首次连接/重连的拨号过程中，会等连接建立后再发送。
-- 带 `tag` 时，失败还会额外触发 `on_invoke_error(tag, message)`；成功不会触发。只关心失败提示、不关心返回值的调用方可以继续用 tag 模式并忽略返回的 Future。
+- `invoke_tagged` 的失败还会额外触发 `client.on_invoke_error(tag, message)`；成功不会触发。只关心失败提示、不关心返回值的调用方可以忽略返回的 Future。
 
-## 7. 注册客户端函数
+## 6. 注册客户端函数
 
 服务端可以通过 `call` 消息调用本地函数。
 
 同步：
 
 ```rust
-client.func(path.clone(), "ping", |_args| Ok(serde_json::json!("pong")));
+bus.func("ping", |_args| Ok(serde_json::json!("pong")));
 ```
 
 异步：
 
 ```rust
-client.func_async(path.clone(), "fetch", |args| async move {
+bus.func_async("fetch", |args| async move {
     // 可以做 I/O；不要阻塞 tokio worker
     Ok(serde_json::json!({ "ok": true, "args": args }))
 });
@@ -157,28 +146,52 @@ client.func_async(path.clone(), "fetch", |args| async move {
 - 没有对应 Bus 时回复 `No bus found for path ...`；没有对应方法时回复 `No handler for method "..."`。
 - 同一个 path/name 重复注册会覆盖旧 handler。
 
-## 8. Subscription 生命周期
+## 7. 连接状态与调用错误
 
-`on`、`on_data`、`on_connected`、`on_disconnected`、`on_invoke_error` 都返回 `Subscription`：
+这些是 Client 级别的事件，不挂在某个 Bus 上：
+
+```rust
+let _connected = client.on_connected(|| { /* ... */ });
+
+let _disconnected = client.on_disconnected(|reason| {
+    // reason: &str
+});
+
+let _invoke_error = client.on_invoke_error(|tag, message| {
+    // tag 对应 invoke_tagged(..., tag)
+});
+```
+
+- `on_connected` 每次 WebSocket 建立成功都会触发。
+- `on_disconnected` 在连接失败、断开、心跳超时、服务端关闭时触发；主动 `close()` 不触发。
+- `on_invoke_error` 只针对带 tag 的 invoke，且只在失败时触发；成功结果请用 `InvokeFuture`。
+
+## 8. 生命周期
+
+`ClientBus::on` / `on_data` 与 `ClientHandle::on_connected` / `on_disconnected` / `on_invoke_error` 都返回 `Subscription`；`ClientHandle::attach` 返回 `ClientBus`：
 
 ```rust
 struct View {
+    bus: ClientBus,          // 持有期间保持该 path 的订阅
     _data: Subscription,
     _message: Subscription,
 }
 ```
 
 - `Subscription` 是 `#[must_use]`；如果直接丢弃，监听会立刻取消。
-- 建议把它存进控制器结构体，和窗口生命周期绑定。
-- Bus 被 detach/teardown 时，挂在该 path 上的监听器也会被清理。
+- 建议把 Bus 和 Subscription 一起存进控制器结构体，和窗口生命周期绑定。
+- 最后一个 Bus 释放（`drop` 或 `detach`）时，该 path 的本地状态被 teardown，挂在该 path 上的监听器也会被清理。
+- `InstanceView` 就是这种用法：`new` 里 `attach` 一次并保存 Bus，之后不再手动 `attach` / `detach`。
 
 ## 9. 线程模型
 
 ```text
 UI 线程                                    tokio 线程
 ────────                                   ──────────
-ClientHandle::attach/detach/invoke ──────▶ Command
-ClientHandle::on/on_data/func ───────────▶ Shared 注册表
+ClientHandle::attach ────────────────────▶ Command::Attach
+ClientBus::invoke ───────────────────────▶ Command::Invoke
+ClientBus::detach / Drop ────────────────▶ Command::Detach
+ClientBus::on / on_data / func ──────────▶ Shared 注册表
                                            │
                                            ├─ 回调 on_data / on
                                            ├─ 连接回调 on_connected / on_disconnected
@@ -198,16 +211,16 @@ UI 线程 ◀──── InstanceEvent (std mpsc) ◀── 回调里 send()
 | frontend | Rust |
 | --- | --- |
 | `new Client(url)` | `spawn(runtime.handle(), url)` |
-| `client.attach(path)` | `ClientHandle::attach(path)`（带引用计数） |
-| `bus.detach()` | `ClientHandle::detach(path)` |
-| `bus.on(event, cb)` | `ClientHandle::on(path, event, cb)` |
-| `bus.onData(cb)` | `ClientHandle::on_data(path, cb)` |
-| `bus.data` | `ClientHandle::data(&path)` |
-| `bus.invoke(method, ...args)` | `invoke` / `invoke_value` → `InvokeFuture` |
-| `bus.func(method, handler)` | `func` / `func_async` |
+| `useClientBus(path)` / `client.attach(path)` | `ClientHandle::attach(path)` → `ClientBus` |
+| `bus.detach()` | `ClientBus::detach()`（或 Drop 自动释放） |
+| `bus.on(event, cb)` | `ClientBus::on(event, cb)` |
+| `bus.onData(cb)` | `ClientBus::on_data(cb)` |
+| `bus.data` | `ClientBus::data()` |
+| `bus.invoke(method, ...args)` | `ClientBus::invoke(method, args)` → `InvokeFuture` |
+| `bus.func(method, handler)` | `ClientBus::func` / `func_async` |
 | `client.close()` | `ClientHandle::close()` |
 | Promise reject | `InvokeFuture` 的 `Err(String)` |
 | 连接事件（无直接 Bus API） | `on_connected` / `on_disconnected` |
-| 失败 tag（frontend 内部） | `on_invoke_error(tag, message)` |
+| —（frontend 没有 tag） | `invoke_tagged` + `on_invoke_error(tag, message)` |
 
-当前 Rust 侧没有单独暴露 `ClientBus` 类型；一个 path 的状态由 `ClientHandle` + `Shared` 内部管理，外部只需要持有 `ClientHandle` 和 `Subscription`。
+与 React 不同，Rust 侧没有 Hook 负责自动 `attach`/`detach`：获取 Bus 的时机由控制器决定，通常是在创建窗口控制器时 `attach`，并把 Bus 存进结构体。

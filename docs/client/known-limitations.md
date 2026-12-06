@@ -5,10 +5,10 @@
 ## 1. 已具备的能力
 
 - Instance 窗口 pet/normal 两种壳；
-- WS 连接、attach/detach、invoke message、data/message 事件、重连、心跳；
+- WS 连接、`ClientBus`（attach/detach、引用计数、data/事件/invoke/func）、data/message 事件、重连、心跳；
 - 消息模型/角色分组/气泡/info/自动贴底/裁剪；
 - 被动/激活状态机、全局热键、Esc、15s 自动回被动；
-- X11 贴角、鼠标穿透、焦点恢复、合成器检测降级；
+- X11 贴角、跨桌面（`_NET_WM_DESKTOP`）、鼠标穿透、焦点恢复、合成器检测降级；
 - 配置与窗口 offset 持久化；
 - 用 stub 和真实窗口做过手工验证（见 development.md）。
 
@@ -38,8 +38,10 @@
 | 单实例 | 未实现 | 多次启动会创建多个进程/连接 | 依赖 `single-instance`，当前无依赖 |
 | 多视图 WindowManager | 没有 `View`/`ViewFactory`/inventory | 只能显示 Instance | 设计稿的大部分架构未落地 |
 | normal 窗口几何持久化 | 只保存 pet offset | normal 重启后位置/大小丢失 | 设计稿有 `window-state.instance.*` |
-| 任务栏/粘性 hints | `pet.show_in_taskbar` 只解析，不生效 | 桌宠可能出现在任务栏/alt-tab | 需要 EWMH client message |
+| 任务栏 hint | `pet.show_in_taskbar` 只解析，不生效 | 桌宠仍会出现在任务栏/alt-tab | `_NET_WM_DESKTOP = 0xFFFFFFFF` 已实现（跨桌面），`_NET_WM_STATE_SKIP_TASKBAR` 未实现 |
 | Wayland 原生 | 强制 X11 | 纯 Wayland 无法启动 | 设计稿声称 v1 X11，但依赖 XWayland |
+| 全局快捷键（非 KDE Wayland） | 仍走 X11 XGrabKey | KWin 会把带修饰键的组合也发给焦点 Wayland 应用，可能输入 `m` | KGlobalAccel 仅 KDE；其它 Wayland 需要 GlobalShortcuts portal |
+| 全局快捷键（KDE Wayland） | KGlobalAccel 会持久化 `[yuluo]` 快捷键 | 崩溃/SIGKILL 后快捷键可能仍被 KWin 抓住 | 正常退出与 SIGINT/SIGTERM/SIGHUP 会 `setInactive`；重启应用可恢复 |
 | `auto_reconnect` | 只解析，不生效 | 无法关闭自动重连 | 客户端总是重连 |
 | 通知/设置等配置 | 未实现 | `config.toml` 只有 connection/pet | 见 configuration.md |
 
@@ -47,10 +49,7 @@
 
 | 项 | 位置 | 说明 |
 | --- | --- | --- |
-| 单 path 订阅 | `InstanceView` 只保存一个 `path_key` | 多窗口/多实例需要 Bus 或 key 集合 |
-| 无引用计数 | client 的 `attached` 是简单集合 | 两个窗口共享 path 时，一个 detach 会影响另一个 |
-| 成功结果丢弃 | `connection.rs` 的 `pending` 只存 tag | 无法实现需要返回值的 invoke |
-| 服务端 call 无 handler | 一律回 `No handler` | 后端依赖客户端回调的功能不可用 |
+| 单 path UI | `InstanceView` 只 attach 一个 path | 多窗口/多实例需要各自的 controller；`ClientBus` 本身已支持多 path |
 | path_key 用逗号拼接 | `protocol::path_key` | 路径元素含逗号会冲突；frontend 用 JSON |
 | 33ms 轮询 | `InstanceView::start_timers/pump` | 消息最多延迟 33ms；空闲也在跑 Timer |
 | 无虚拟化 | `Conversation` 的 `Flickable` | 行数大时布局成本线性增长；靠 `max_lines` 限制 |
@@ -85,17 +84,17 @@
 
 ## 6. 已知行为细节（不是 bug，但容易误解）
 
-- pet 启动后默认 passive；没有鼠标交互入口，必须用 `Super+Shift+Y` 激活。如果热键注册失败，会直接 active 启动。
+- pet 启动后默认 passive；没有鼠标交互入口，必须用 `Super+M` 激活。KDE Wayland 走 KGlobalAccel；其它 Wayland 仍可能把 `m` 透给焦点应用（见 §3）。如果热键注册失败，会直接 active 启动。
 - passive 时窗口仍显示且仍置顶；透明/穿透由 compositor/hittest 控制。
 - Esc 只在 active 且 hotkey_ok 时生效；输入法可能先消费 Esc。
 - 发送允许空字符串（与 frontend 一致）。
 - 发送失败只在草稿为空时恢复上次文本。
 - Detail 的错误提示 3 秒后自动消失。
 - normal 壳的 `pet.width/height` 被忽略，固定 480×640。
-- normal 壳关闭会退出进程；pet 壳关闭只隐藏，且没有托盘可以重新显示（只能按 `Super+Shift+Y` 或重启进程）。
+- normal 壳关闭会退出进程；pet 壳关闭只隐藏，且没有托盘可以重新显示（只能按 `Super+M` 或重启进程）。
 - 当前没有显式“退出应用”的 UI。
 - **隐藏与 active 不是独立状态**：WM close 只隐藏，不修改 active、不停止自动回被动 Timer；从 active 隐藏后按热键会 show + passivate，从 passive 隐藏后才会 show + activate。若要统一恢复策略，需要改 `on_close_requested/toggle`。
-- 任务栏 hint 未实现，桌宠可能出现在任务栏/alt-tab。
+- 任务栏 hint 未实现，桌宠可能出现在任务栏/alt-tab；跨桌面已通过 `_NET_WM_DESKTOP = 0xFFFFFFFF` 实现。
 
 ## 7. 建议路线
 
@@ -109,7 +108,7 @@
 
 ### P1（补齐 Instance 周边）
 
-1. Detail 窗口 + modules 展示（需要 path 共享/引用计数）。
+1. Detail 窗口 + modules 展示（复用 `ClientBus` 的 path 共享即可）。
 2. 通知投递（notify-rust 或 DBus）。
 3. 托盘菜单 + 退出入口。
 4. normal 窗口几何持久化。
@@ -118,8 +117,8 @@
 ### P2（架构扩展）
 
 1. 引入 `WindowManager`/`ViewFactory`/inventory，支持 Dashboard 等视图。
-2. 恢复 `Bus` 引用计数与多 path 订阅；或做多 key controller。
-3. invoke 返回值/oneshot；服务端 call handler。
+2. 多 path / 多 controller 订阅（`ClientBus` 已支持）。
+3. token 流式消息与有界通道。
 4. `ListView` 虚拟化；token 流（若未来接入 AgentSession）。
 5. Wayland 原生支持（需要平台层重构）。
 6. 自动化测试：协议序列化、placement 纯函数、model 角色分组、WS 重连。

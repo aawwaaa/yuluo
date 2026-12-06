@@ -24,7 +24,7 @@
 
 - attach 后服务端推送该 path 的 data，并在变化时继续推送。
 - 服务端 attach 幂等；客户端重连后会对所有 `attached` path 重发 attach。
-- 客户端没有引用计数：重复 attach 去重，detach 直接移除；只有一个 Instance 视图时够用。
+- 客户端用 `ClientBus` 做引用计数：同一 path 只在首次 attach 时发送，最后一个 Bus 释放后才发送 detach；服务端 attach 仍然幂等。
 
 ### 2.2 invoke
 
@@ -45,7 +45,7 @@
 {"type":"result","id":"<call id>","isError":true,"data":null,"error":"No handler"}
 ```
 
-当前 Rust 客户端对任何服务端 `call` 都回复 `isError: true, error: "No handler"`；没有本地 handler 注册。
+当前 Rust 客户端用 `ClientBus::func` / `func_async` 注册本地 handler；找不到 Bus 或方法时分别回复 `No bus found for path ...` / `No handler for method ...`。
 
 ## 3. 服务端 → 客户端
 
@@ -117,9 +117,8 @@
 {"type":"result","id":"12345-0","isError":true,"error":"something failed"}
 ```
 
-- Rust 只关心：是否成功、失败原因、是否有匹配的 pending id。
-- 成功时 `data` 被丢弃（当前没有返回值需求）。
-- 失败且该 id 有 tag（Instance 发送的 tag 是 `"send"`）→ UI 显示错误并可能恢复草稿。
+- Rust 用 `InvokeFuture` 接收结果：成功得到 `data`（缺失时为 `null`），失败得到 `error`。
+- 带 tag 的失败（`invoke_tagged`）还会触发 `on_invoke_error`，用于额外的 UI 提示。
 - 未匹配 id 的结果忽略。
 
 ### 3.4 call
@@ -128,11 +127,14 @@
 {"type":"call","id":"...","path":["inst","linghe"],"name":"someClientMethod","args":[]}
 ```
 
-Rust 一律回：
+Rust 通过 `ClientBus::func` / `func_async` 注册的 handler 处理；找不到 Bus 或方法时回：
 
 ```json
-{"type":"result","id":"...","isError":true,"data":null,"error":"No handler"}
+{"type":"result","id":"...","isError":true,"data":null,"error":"No bus found for path ..."}
+{"type":"result","id":"...","isError":true,"data":null,"error":"No handler for method ..."}
 ```
+
+handler 的返回值作为 `result.data`，`Err(message)` 作为 `result.error`。
 
 ### 3.5 ping
 
@@ -147,7 +149,7 @@ Rust 一律回：
 ## 4. path 与 path_key
 
 - 线上 path：`["inst", name]`。
-- Rust 内部 `path_key = path.join(",")`，仅用于把 `ClientEvent` 路由到 `InstanceView`。
+- Rust 内部 `path_key = path.join(",")`，仅用于把 Bus 的事件/数据路由到 `InstanceView`。
 - frontend 内部用 `JSON.stringify(path)`；两者不互通，也不需要互通（各用各的）。
 - 由于 join(",") 的歧义，path 元素不要包含逗号。
 
@@ -155,9 +157,9 @@ Rust 一律回：
 
 | frontend | Rust |
 | --- | --- |
-| `useClientBus(path)` / attach | `ClientHandle::attach(path)` |
-| `bus.on("message", cb)` | `ClientEvent::Event { event: "message" }` |
-| `bus.invoke("message", value)` | `ClientHandle::invoke(path, "message", [text], tag="send")` |
+| `useClientBus(path)` / attach | `ClientHandle::attach(path)` → `ClientBus` |
+| `bus.on("message", cb)` | `ClientBus::on("message", cb)` |
+| `bus.invoke("message", value)` | `ClientBus::invoke("message", [text])` |
 | data 默认值 `{agent:[],state:"idle",modules:{},statusData:null}` | `InstanceData::default()` |
 | `state == "idle" ? "Idle" : "Run"` | `running = state != "idle"` |
 | `statusData ? type·message : 不显示` | 同左 |
@@ -171,9 +173,9 @@ Rust 一律回：
 
 - [ ] 先改 `protocol/`（前后端共享类型）。
 - [ ] 更新 `client/src/client/protocol.rs` 的 serde 字段（注意 camelCase/默认值）。
-- [ ] 更新 `InstanceView::apply_data` / `handle_client_event` 的消费逻辑。
+- [ ] 更新 `InstanceView::apply_data` / `handle_instance_event` 的消费逻辑，以及 Bus 上的监听注册。
 - [ ] 如果是新事件：更新本文、`transport.md`、`instance-window.md`。
-- [ ] 如果是新方法：实现 invoke tag/返回值策略（见 transport）。
+- [ ] 如果是新方法：用 `ClientBus::invoke` 调用，或在 Bus 上注册 handler（见 client-api.md）。
 - [ ] 用 stub 或真实服务端做一次手工收发（development.md 第 7 节）。
 - [ ] 检查 frontend 是否仍兼容（字段重命名/类型变化尤其重要）。
 

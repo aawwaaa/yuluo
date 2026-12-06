@@ -19,13 +19,22 @@
 
 ### 2.2 修改全局快捷键
 
-- 唯一实现：`src/windows/instance/mod.rs::setup_hotkey()`。
-- 当前硬编码：`HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyY)`。
+- 入口：`src/windows/instance/mod.rs::setup_hotkey()`。两套后端：
+  - KDE Wayland：`src/windows/instance/hotkey.rs`（KGlobalAccel）。
+  - X11 / 其它桌面：`install_hotkey_handler()` + `global-hotkey` 的 XGrabKey。
+- 默认键：X11 是 `HotKey::new(Some(Modifiers::SUPER), Code::KeyM)`；KGlobalAccel 是 `0x1000004D`（Meta+M），组件固定为 `yuluo/toggle_pet`。
+- KDE Wayland：
+  - `setShortcut(..., SetPresent)`；首次使用 Super+M，之后 autoload `~/.config/kglobalshortcutsrc` 的 `[yuluo] toggle_pet`，用户可在系统设置里改键。
+  - 后台线程监听 `globalShortcutPressed`，经 `slint::invoke_from_event_loop` 触发 `hotkey-toggle`。
+  - 正常 Drop 与 SIGINT/SIGTERM/SIGHUP 会 `setInactive`；SIGKILL 不清理，重启应用或手动清理。
+  - 调试：`busctl --user call org.kde.kglobalaccel /component/yuluo org.kde.kglobalaccel.Component isActive`；`busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcut as 4 yuluo toggle_pet Yuluo '切换桌宠'`。
+- X11：事件走 `GlobalHotKeyEvent::set_event_handler`，回调在 `global-hotkey` 的 X11 线程执行，必须经 `Weak<InstanceWindow>::upgrade_in_event_loop` 回 UI 线程，再触发 Slint 的 `hotkey-toggle`（`register_callbacks` 里接到 `toggle()`）。
+- X11 的 `set_event_handler` 是进程级且只能生效一次；调用后 `GlobalHotKeyEvent::receiver()` 不再收到事件。以后若要多实例/多热键，改为按 `event.id` 路由。
 - 改动时要同步：
-  - 启动日志“Instance 桌宠已启动；Super+Shift+Y...”；
-  - README、[x11-and-placement.md](x11-and-placement.md)、[known-limitations.md](known-limitations.md)。
-- 如果要做成可配置：新增 `hotkeys.toggle_pet` 配置、解析字符串到 `HotKey`、启动时注册、更新配置文档；注册失败仍要走 active 兜底。
-- 注意：pump 里只处理 `HotKeyState::Pressed`；不要按 Pressed+Released 双触发（会一按一放切换两次）。
+  - 启动日志“Instance 桌宠已启动；Super+M 激活/收起对话”；
+  - [x11-and-placement.md](x11-and-placement.md)、[instance-window.md](instance-window.md)（callback 表）、[known-limitations.md](known-limitations.md)。
+- 如果要做成可配置：新增 `hotkeys.toggle_pet` 配置、解析字符串到 `HotKey`、启动时注册、更新配置文档；注册失败仍要走 active 兜底。KDE 下用户改键已经由 KGlobalAccel 负责。
+- 注意：只处理 `Pressed`；不要按 Pressed+Released 双触发（会一按一放切换两次）。
 
 ### 2.3 改 pet 尺寸、位置、透明度
 
@@ -98,19 +107,17 @@
 ### 2.10 新增事件
 
 - 事件在 wire 上是通用的 `ServerMessage::Event { path, event, args }`，不需要改 `ServerMessage`。
-- 在 `InstanceView::handle_client_event` 的 `ClientEvent::Event` 分支增加 `event == "..."` 分支。
-- 当前只匹配 `"message"`；新增时注意 path_key 过滤与参数解析失败日志。
-- 如果事件需要跨多个 path/窗口，先补 Bus 层（见 transport 的差异章节）。
+- 在 `InstanceView::new` 里用 `bus.on("事件名", ...)` 注册监听，解析参数后投递新的 `InstanceEvent`，再在 `handle_instance_event` 里处理。
+- 当前只监听 `"message"`；新增时注意参数解析失败日志与 UI 线程边界。
+- 如果事件属于其它 path/窗口，为它 attach 一个新的 `ClientBus`（见 transport 与 client-api）。
 
-### 2.11 新增 invoke 并获取返回值
+### 2.11 新增 invoke
 
-当前 `invoke` 成功结果被丢弃，只有失败 tag 回到 UI。若新功能需要返回数据：
+直接用 `bus.invoke("method", args)`，在 tokio runtime 上 await `InvokeFuture`：成功得到 `Value`，失败得到 `Err(String)`。
 
-1. `Command::Invoke` 增加 `oneshot::Sender<Result<Value, String>>`；
-2. `pending` 从 `Option<tag>` 扩展为保存 tag + sender；
-3. `handle_server_message` 在 `Result` 成功时发送 data，失败时发送 error；
-4. UI 侧通过 `runtime.spawn` 等结果，再投递新的 `ClientEvent`（不要从 tokio 直接碰 Slint）；
-5. 更新 [transport.md](transport.md)。
+- 需要 UI 提示时，把结果包成新的 `InstanceEvent` 投递回 UI（不要从 tokio 直接碰 Slint）；
+- 只关心失败提示时，用 `invoke_tagged` + `on_invoke_error`；
+- 新方法/字段的协议变更同步 [transport.md](transport.md) 与 [instance-protocol.md](../reference/instance-protocol.md)。
 
 ### 2.12 新增配置项
 
@@ -127,14 +134,14 @@
 最小实现路径：
 
 1. 新建 `ui/instance-detail.slint`（或独立 Window 组件），显示 agent 路径、modules 列表；
-2. 新建一个 controller（可仿 `InstanceView`），attach 同一 path；注意目前没有 Bus 引用计数，两个窗口共享 path 需要先补一层引用计数，否则一个窗口 detach 会影响另一个；
+2. 新建一个 controller（可仿 `InstanceView`），用 `client.attach` 拿到自己的 `ClientBus`；引用计数保证两个窗口共享订阅，最后一个 Bus 释放时才 detach；
 3. 把 `on_open_detail` 从错误改成创建/聚焦 Detail 窗口；
 4. 如果要恢复 frontend 的 `inst@<path>@detail` 标题，用同样的 `inst@` + path_key + `@detail`；
 5. 长期方案是引入设计稿的 `WindowManager`/`ViewFactory`。
 
 ### 2.14 新增通知
 
-当前没有 `notify-rust` 依赖。触发点应在 `InstanceView::append_message` 或 `handle_client_event`：
+当前没有 `notify-rust` 依赖。触发点应在 `InstanceView::append_message` 或 `handle_instance_event`：
 
 - 条件：`role == "instance"`、当前 passive 或窗口隐藏、通知开关（需新增配置）；
 - 投递放到独立线程/`spawn_blocking`，不阻塞 UI；
@@ -159,7 +166,7 @@
 - 移除 `with_x11()`，或按环境选择；
 - 位置不可由客户端设置（Wayland 不允许），贴角逻辑需要重做（窗口规则/合成器协议）；
 - 鼠标穿透用 Wayland input region（winit 的 `set_cursor_hittest` 在 Wayland 支持情况需验证）；
-- 全局快捷键在 Wayland 下通常不可用（需 portal/DE 快捷方式）；
+- 全局快捷键：KDE Wayland 已单独走 KGlobalAccel（`hotkey.rs`，窗口仍是 XWayland）；原生 Wayland 窗口仍需 portal/DE 快捷方式；
 - 焦点 API 不同；
 - 这会是一次平台层重构，不建议只用条件编译打补丁。
 
@@ -167,11 +174,11 @@
 
 改动前逐条确认：
 
-1. **UI 线程**：Slint 组件/模型/Timer 只能在主线程操作；tokio 任务只发 `ClientEvent`。
+1. **UI 线程**：Slint 组件/模型/Timer 只能在主线程操作；tokio 任务只发 `InstanceEvent`。
 2. **Weak**：Timer、Slint 回调、winit 事件回调都只捕获 `Weak<InstanceView>`，不要捕获 `Rc`。
 3. **self_weak**：`start` 里先设置 `self_weak`，再注册回调/定时器。
-4. **path_key**：发送到 UI 的 key 与 `InstanceView.path_key` 必须一致（`path.join(",")`）。
-5. **tag**：只有带 `"send"` tag 的 invoke 失败会被 UI 处理；新增调用要复用/扩展 tag 机制。
+4. **path_key**：`ClientBus` 内部用 `path.join(",")` 作为订阅身份；路径元素不要包含逗号。
+5. **错误回传**：`InstanceView::on_send` 通过 `InvokeFuture` 的 `Err` 投递 `SendError`；tag 只用于额外的失败提示（`invoke_tagged` + `on_invoke_error`）。
 6. **配置默认值**：缺文件/缺字段必须能启动；解析失败整体回退默认，不是部分合并。
 7. **X11 可选**：x11rb 连接失败、winit window 未就绪、compositor 不存在都必须降级而不是 panic。
 8. **窗口尺寸**：不要在 `.slint` 里写死 `Window.width/height`，否则 `set_size` 无效。

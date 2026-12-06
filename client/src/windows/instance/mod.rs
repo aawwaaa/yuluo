@@ -1,3 +1,4 @@
+mod hotkey;
 mod model;
 mod pet;
 mod placement;
@@ -8,8 +9,6 @@ use std::rc::{Rc, Weak};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager};
 use serde_json::Value;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{
@@ -17,7 +16,7 @@ use slint::{
 };
 
 use crate::client::protocol::{InstanceData, InstanceMessage, path_key};
-use crate::client::{ClientHandle, Subscription};
+use crate::client::{ClientBus, ClientHandle, Subscription};
 use crate::config::{Config, WindowState};
 use crate::{ConversationLine, InstanceRole, InstanceWindow};
 
@@ -37,8 +36,7 @@ pub struct InstanceView {
     ui: InstanceWindow,
     config: Config,
     pet_shell: bool,
-    path: Vec<String>,
-    client: ClientHandle,
+    bus: ClientBus,
     events: RefCell<Receiver<InstanceEvent>>,
     events_tx: Sender<InstanceEvent>,
     runtime: tokio::runtime::Handle,
@@ -54,8 +52,7 @@ pub struct InstanceView {
     prev_focus: Cell<Option<u32>>,
     work: RefCell<Option<Rect>>,
     offsets: Cell<(i32, i32)>,
-    hotkey_manager: RefCell<Option<GlobalHotKeyManager>>,
-    hotkey_ok: Cell<bool>,
+    hotkey: RefCell<Option<hotkey::Hotkey>>,
     last_sent: RefCell<Option<String>>,
     self_weak: RefCell<Weak<InstanceView>>,
     pump_timer: Timer,
@@ -76,24 +73,25 @@ impl InstanceView {
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let path = vec!["inst".to_string(), config.pet.pinned_instance.clone()];
         let path_key = path_key(&path);
+        let bus = client.attach(path);
 
         let (events_tx, events_rx) = std::sync::mpsc::channel();
 
         let data_subscription = {
             let tx = events_tx.clone();
             let error_key = path_key.clone();
-            client.on_data(path.clone(), move |data| {
-                match serde_json::from_value::<InstanceData>(data.clone()) {
+            bus.on_data(
+                move |data| match serde_json::from_value::<InstanceData>(data.clone()) {
                     Ok(data) => {
                         let _ = tx.send(InstanceEvent::Data(data));
                     }
                     Err(err) => eprintln!("InstanceData 解析失败（{error_key}）：{err}"),
-                }
-            })
+                },
+            )
         };
         let message_subscription = {
             let tx = events_tx.clone();
-            client.on(path.clone(), "message", move |args| {
+            bus.on("message", move |args| {
                 if let Some(arg) = args.first() {
                     match serde_json::from_value::<InstanceMessage>(arg.clone()) {
                         Ok(message) => {
@@ -133,7 +131,11 @@ impl InstanceView {
         ui.set_status_message(SharedString::from(""));
         ui.set_error_text(SharedString::from(""));
         ui.set_draft(SharedString::from(""));
-        ui.set_title_text(SharedString::from(format!("inst@{path_key}")));
+        ui.set_title_text(SharedString::from(if pet_shell {
+            format!("inst@{path_key} - pet_shell")
+        } else {
+            format!("inst@{path_key}")
+        }));
 
         let (width, height) = if pet_shell {
             (config.pet.width as f32, config.pet.height as f32)
@@ -166,8 +168,7 @@ impl InstanceView {
             ui,
             config,
             pet_shell,
-            path,
-            client,
+            bus,
             events: RefCell::new(events_rx),
             events_tx,
             runtime,
@@ -183,8 +184,7 @@ impl InstanceView {
             prev_focus: Cell::new(startup_focus),
             work: RefCell::new(work),
             offsets: Cell::new(offsets),
-            hotkey_manager: RefCell::new(None),
-            hotkey_ok: Cell::new(false),
+            hotkey: RefCell::new(None),
             last_sent: RefCell::new(None),
             self_weak: RefCell::new(Weak::new()),
             pump_timer: Timer::default(),
@@ -202,7 +202,8 @@ impl InstanceView {
         self.register_callbacks();
         self.register_window_events();
         if self.pet_shell {
-            self.setup_hotkey();
+            let hotkey = hotkey::Hotkey::setup(self, &self.runtime);
+            *self.hotkey.borrow_mut() = hotkey;
         }
 
         let pet_shell = self.pet_shell;
@@ -214,8 +215,6 @@ impl InstanceView {
                 slint::CloseRequestResponse::HideWindow
             }
         });
-        self.client.attach(self.path.clone());
-
         self.start_timers();
         if let Err(err) = self.ui.show() {
             eprintln!("显示 Instance 窗口失败：{err}");
@@ -235,9 +234,9 @@ impl InstanceView {
         if force_active {
             eprintln!("YULUO_DEBUG_ACTIVE：以激活态启动");
             self.activate();
-        } else if self.hotkey_ok.get() {
+        } else if self.hotkey.borrow().is_some() {
             self.passivate();
-            eprintln!("Instance 桌宠已启动；Super+Shift+Y 激活/收起对话");
+            eprintln!("Instance 桌宠已启动；Super+M 激活/收起对话");
         } else {
             eprintln!("全局快捷键不可用，窗口以激活态启动（Esc/自动收起已禁用）");
             self.activate();
@@ -325,22 +324,6 @@ impl InstanceView {
             });
     }
 
-    fn setup_hotkey(&self) {
-        match GlobalHotKeyManager::new() {
-            Ok(manager) => {
-                let hotkey = HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyY);
-                match manager.register(hotkey) {
-                    Ok(()) => {
-                        self.hotkey_ok.set(true);
-                        *self.hotkey_manager.borrow_mut() = Some(manager);
-                    }
-                    Err(err) => eprintln!("注册全局快捷键失败：{err}"),
-                }
-            }
-            Err(err) => eprintln!("初始化全局快捷键失败：{err}"),
-        }
-    }
-
     fn start_timers(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.pump_timer
@@ -361,12 +344,6 @@ impl InstanceView {
             }
         }
         drop(events);
-
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if event.state == global_hotkey::HotKeyState::Pressed {
-                self.toggle();
-            }
-        }
 
         let scroll_retries = self.scroll_retries.get();
         if scroll_retries > 0 {
@@ -451,9 +428,7 @@ impl InstanceView {
         let text = self.ui.get_draft().to_string();
         *self.last_sent.borrow_mut() = Some(text.clone());
 
-        let future =
-            self.client
-                .invoke_value(self.path.clone(), "message", vec![Value::String(text)]);
+        let future = self.bus.invoke("message", vec![Value::String(text)]);
         let tx = self.events_tx.clone();
         self.runtime.spawn(async move {
             if let Err(message) = future.await {
@@ -488,7 +463,7 @@ impl InstanceView {
 
     fn arm_auto_passive(&self) {
         let secs = self.config.pet.auto_passive_secs;
-        if !self.pet_shell || secs == 0 || !self.hotkey_ok.get() || !self.active.get() {
+        if !self.pet_shell || secs == 0 || self.hotkey.borrow().is_none() || !self.active.get() {
             return;
         }
         let weak = self.self_weak.borrow().clone();
@@ -569,7 +544,7 @@ impl InstanceView {
     }
 
     fn request_passive(&self) {
-        if self.pet_shell && self.active.get() && self.hotkey_ok.get() {
+        if self.pet_shell && self.active.get() && self.hotkey.borrow().is_some() {
             self.passivate();
         }
     }
@@ -642,11 +617,5 @@ impl InstanceView {
             self.ui.window().set_position(LogicalPosition::new(x, y));
         }
         self.apply_hit_test();
-    }
-}
-
-impl Drop for InstanceView {
-    fn drop(&mut self) {
-        self.client.detach(self.path.clone());
     }
 }

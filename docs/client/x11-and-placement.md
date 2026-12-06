@@ -199,20 +199,26 @@ DISPLAY=:0 xwininfo -root -tree | grep 'inst@inst,linghe'
 
 ## 8. 全局快捷键
 
-- 使用 `global-hotkey` 0.7；只在 pet shell 下初始化。
-- 快捷键硬编码为 `Super+Shift+Y`：`HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyY)`。
-- `GlobalHotKeyManager` 保存在 `InstanceView.hotkey_manager`，不能 drop；注册成功后 `hotkey_ok = true`。
-- 33ms pump 从 `GlobalHotKeyEvent::receiver()` 取事件：
-  - 只处理 `HotKeyState::Pressed`；
-  - 调用 `toggle()`（已 active 则 passive，否则 show+activate）。
-- 注册失败/管理器创建失败：记录日志，`hotkey_ok = false`，窗口改为 active 启动；Esc 和自动回被动都被禁用。
-- Linux 下这是 X11 的 XGrabKey。XWayland 会话中，KWin 可能先截获 Super 组合键；真实 X11 下更可靠。
-- 当前没有配置项来改快捷键；`config.toml` 里也没有 `[hotkeys]` 段。
+- 默认硬编码 `Super+M`（Qt 编码 `0x1000004D`；X11 为 `Modifiers::SUPER + Code::KeyM`）。只在 pet shell 下初始化。
+- 后端按会话选择：
+  - **KDE Wayland**（`XDG_SESSION_TYPE=wayland` 且 `XDG_CURRENT_DESKTOP` 含 `KDE`）：`src/windows/instance/hotkey.rs` 注册到 `org.kde.kglobalaccel`（组件 `yuluo`，动作 `toggle_pet`）。
+    - `setShortcut` 使用 `SetPresent`：首次使用 Super+M，之后 autoload `kglobalshortcutsrc` 中用户保存的键，可在系统设置里修改。
+    - 后台线程监听 `/component/yuluo` 的 `globalShortcutPressed`，只处理 `toggle_pet`，经 `slint::invoke_from_event_loop` 触发 `hotkey-toggle`。
+    - KWin 在合成器层消费按键，焦点 Wayland 应用收不到 `m`；这是这里不能用 XGrabKey 的原因。
+    - 正常退出（Drop）以及 SIGINT/SIGTERM/SIGHUP 会 `setInactive` 释放抓取；SIGKILL 无法清理。
+  - **X11 / 其它桌面**：`global-hotkey` 0.7 的 XGrabKey。
+    - `GlobalHotKeyManager` 保存在 `InstanceView.hotkey_manager`，不能 drop；注册成功后 `hotkey_ok = true`。
+    - 事件走 `GlobalHotKeyEvent::set_event_handler`，只处理 `HotKeyState::Pressed`；回调在 X11 线程，用 `Weak<InstanceWindow>::upgrade_in_event_loop` 回 UI 线程，再触发 `hotkey-toggle`（已 active 则 passive，否则 show+activate）。
+    - `set_event_handler` 是进程级、只能生效一次；调用后 `GlobalHotKeyEvent::receiver()` 不再收到事件。
+- **为什么 KDE Wayland 不走 XGrabKey**：KWin 默认 `[Xwayland] XwaylandEavesdrops=Combinations`，会把带修饰键的组合复制给 XWayland（让 X11 全局快捷键能触发），同时仍发给焦点 Wayland 窗口；X11 grab 只能吞掉 XWayland 那一份，拦不住发给 Wayland 应用的 `m`。
+- 注册失败：记录日志并回退到 X11 后端；仍然失败则 `hotkey_ok = false`，窗口以 active 启动，Esc 和自动回被动都被禁用。
+- 当前没有 `config.toml` 配置项；KDE 下改键走系统设置（快捷键配置保留在 `kglobalshortcutsrc` 的 `[yuluo]` 段）。
 
 ## 9. 其它窗口行为
 
 - `always-on-top` 由 Slint 设置；WM 可能忽略。
-- 任务栏提示（`_NET_WM_STATE_SKIP_TASKBAR`、`_NET_WM_STATE_STICKY`）**尚未实现**；配置里的 `pet.show_in_taskbar` 只被解析，没有使用。
+- 跨桌面（粘性）：pet 窗口 `show()` 成功后由 `X11::set_all_desktops` 设置 `_NET_WM_DESKTOP = 0xFFFFFFFF`——先直接写 CARDINAL 属性，再向 root 发同名 client message（EWMH 规定的改法）；失败只记日志，不阻断启动。桌宠因此在所有工作区可见，但仍会出现在任务栏/alt-tab。
+- 任务栏提示（`_NET_WM_STATE_SKIP_TASKBAR`）**尚未实现**；配置里的 `pet.show_in_taskbar` 只被解析，没有使用。
 - normal 壳关闭走 `slint::quit_event_loop()`；pet 壳关闭只隐藏。
 - 没有窗口缩放/最大化逻辑；pet 尺寸由配置决定，normal 固定 480×640 但 WM 可能允许拖动边框（未设置 min/max）。
 
@@ -243,7 +249,7 @@ DISPLAY=:0 xwininfo -id <id> | grep -E 'Absolute|Width|Height|Depth'
 - 仅 X11；Wayland 原生不支持。
 - 无合成器时不透明且无圆角；`passive_opacity` 无效。
 - 依赖 WM 的 EWMH 行为（置顶、拖动）。
-- 没有任务栏/粘性 hints，也没有手动拖动兜底。
+- 没有任务栏 hint（`_NET_WM_STATE_SKIP_TASKBAR`），也没有手动拖动兜底；跨桌面已通过 `_NET_WM_DESKTOP` 实现。
 - 多显示器不同 DPI 未适配。
 - 焦点恢复是 best-effort，不保证成功。
-- 热键不可配置，且 XWayland 下可能被合成器抢占。
+- KDE Wayland 快捷键由 KGlobalAccel 管理，可在系统设置修改；其它 Wayland 仍走 X11，可能被合成器转发/抢占。

@@ -34,7 +34,7 @@ cargo run
 - 默认 URL 见 `config.toml` 的 `[connection].url`；没有配置文件时用 `ws://127.0.0.1:5172/api/ws`。
 - 默认实例名 `linghe`；窗口出现在主屏右下角（`_NET_WORKAREA` 内）。
 - 默认 pet 壳：启动后 passive、半透明（有合成器时）、鼠标穿透。
-- `Super+Shift+Y` 切换 passive/active；active 后按 Enter 发送。
+- `Super+M` 切换 passive/active；active 后按 Enter 发送。
 - 退出：normal 壳可直接关窗；pet 壳当前没有托盘/退出按钮，需要 Ctrl+C 或结束进程。
 
 ### 配置文件
@@ -102,12 +102,12 @@ SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 | # | 操作 | 期望 |
 | --- | --- | --- |
 | 1 | `cargo check && cargo build && cargo clippy` | 0 error，0 warning |
-| 2 | 启动 stub + `cargo run` | 右下角出现 380×560 窗口；日志有“Instance 桌宠已启动；Super+Shift+Y...” |
+| 2 | 启动 stub + `cargo run` | 右下角出现 380×560 窗口；日志有“Instance 桌宠已启动；Super+M...” |
 | 3 | `xwininfo -id <id>` | 位置在工作区右下、距边 16；Width 380、Height 560 |
 | 4 | 查看 input shape | passive 应为 0 个矩形（穿透） |
-| 5 | 按 `Super+Shift+Y` | 出现 header/状态栏/输入框；input shape 变 1 |
+| 5 | 按 `Super+M` | 出现 header/状态栏/输入框；input shape 变 1 |
 | 6 | 输入 `hello` + Enter | stub 日志 `invoke message: hello`；聊天出现 `收到：hello`；输入框清空 |
-| 7 | 再按 `Super+Shift+Y` 或 Esc | 回到 passive；chrome 消失；穿透恢复 |
+| 7 | 再按 `Super+M` 或 Esc | 回到 passive；chrome 消失；穿透恢复 |
 | 8 | active 后等待 15s 不操作 | 自动回到 passive |
 | 9 | 向上滚轮/拖动对话 | 上滚后新消息不强制贴底；滚回底部后恢复 |
 | 10 | 重启进程 | 根据 `window-state.toml` 恢复 offset |
@@ -128,7 +128,7 @@ SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 | 看不到窗口但进程在跑 | 可能在屏幕外/无 WM；检查 `xwininfo` 与 `_NET_WORKAREA`；`pet.monitor` 可切换 |
 | 鼠标点不到桌面 | 仍在 active，或 `click_through=false`；按 hotkey 切 passive；查 input shape |
 | 被动时键盘输入被吞 | 焦点恢复失败；看 X11 日志；确认 x11rb 连接可用 |
-| 热键无效 | 启动日志有“注册全局快捷键失败”；XWayland/KWin 可能抢占 Super 组合键 |
+| 热键无效 | KDE Wayland 看“KGlobalAccel 注册失败”和 `busctl --user call org.kde.kglobalaccel /component/yuluo org.kde.kglobalaccel.Component isActive`；非 KDE Wayland 仍走 X11，KWin 可能转发 Super 组合键（甚至输入 `m`） |
 | Esc 无效 | hotkey 注册失败时 Esc 被禁用；或输入法消费了 Esc |
 | 自动回被动不发生 | `auto_passive_secs=0`，或 hotkey 不可用（自动回被动被禁用） |
 | 发送按钮不存在 | 当前工作树把按钮注释了；只能用 Enter，恢复见 maintenance |
@@ -147,7 +147,7 @@ SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 - 拖动：`拖动窗口失败`
 - 窗口显示：`显示 Instance 窗口失败`
 
-需要临时观察状态时，优先在 `InstanceView::pump`、`handle_client_event`、`activate/passivate` 加 `eprintln!`；注意不要把临时日志提交。
+需要临时观察状态时，优先在 `InstanceView::pump`、`handle_instance_event`、`activate/passivate` 加 `eprintln!`；注意不要把临时日志提交。
 
 ## 10. 工作约定
 
@@ -155,5 +155,5 @@ SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 - Slint：改完至少跑 `cargo build`；有条件用 live preview 或截图检查。仓库当前没有安装 slint-viewer/slint-lsp 的保证。
 - 文档：行为变化同步 `docs/`；新增文件/模块时更新 [overview.md](overview.md) 的目录树。
 - 不引入自动化测试（项目当前约定）；用第 7 节清单做手工回归。
-- 不要在 tokio 任务里直接访问 Slint 类型；跨线程只传 `ClientEvent`/命令。
+- 不要在 tokio 任务里直接访问 Slint 类型；跨线程只传 `InstanceEvent`/命令。
 - 不要把 `Rc<InstanceView>` 捕获进 Timer/回调；使用 `Weak`。

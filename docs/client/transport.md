@@ -4,29 +4,29 @@
 
 实现位置：
 
-- `src/client/connection.rs`：tokio 任务、WS、重连、心跳、`ClientHandle`、`ClientEvent`
+- `src/client/connection.rs`：tokio 任务、WS、重连、心跳、`ClientHandle`、`ClientBus`
 - `src/client/protocol.rs`：`ClientMessage`、`ServerMessage`、`InstanceData` 等
-- `src/windows/instance/mod.rs`：消费 `ClientEvent` 的 UI 控制器
-- `src/main.rs`：创建 channel、runtime、client 任务
+- `src/windows/instance/mod.rs`：消费 `InstanceEvent` 的 UI 控制器
+- `src/main.rs`：创建 runtime 与 client 任务
 
 ## 1. 线程与通道
 
 ```text
 UI 线程                                      tokio 线程
 ────────                                     ──────────
-ClientHandle::attach/detach/invoke
+ClientHandle::attach / ClientBus::detach/invoke
    │ UnboundedSender<Command>
    └──────────────────────────────────────▶  client::connection::run
                                                 │
-                                                │  std::sync::mpsc::Sender<ClientEvent>
+                                                │  std::sync::mpsc::Sender<InstanceEvent>
    ┌────────────────────────────────────────────┘
-   ▼  std::sync::mpsc::Receiver<ClientEvent>
-33ms Slint Timer 轮询 → InstanceView::handle_client_event
+   ▼  std::sync::mpsc::Receiver<InstanceEvent>
+33ms Slint Timer 轮询 → InstanceView::handle_instance_event
 ```
 
 - **命令通道**：tokio `unbounded_channel<Command>`；UI 线程不阻塞。
-- **事件通道**：`std::sync::mpsc::channel<ClientEvent>`；网络任务使用 `send` 不会阻塞，接收端由 UI Timer 轮询。
-- 没有使用 `slint::invoke_from_event_loop`；这是与设计稿的差异。33ms 的延迟对聊天消息足够，且实现简单。
+- **事件通道**：`std::sync::mpsc::channel<InstanceEvent>`；网络任务使用 `send` 不会阻塞，接收端由 UI Timer 轮询。
+- 网络事件没有使用 `slint::invoke_from_event_loop`；这是与设计稿的差异。33ms 的延迟对聊天消息足够，且实现简单。全局热键是例外：它从 `global-hotkey` 的 X11 线程经 `upgrade_in_event_loop` 回 UI 线程，见 [x11-and-placement.md §8](x11-and-placement.md#8-全局快捷键)。
 - 事件通道是 unbounded 的；正常情况下消息量小。若未来出现 token 级高频事件，应改成有界通道/批处理。
 
 ## 2. 线上消息
@@ -52,20 +52,18 @@ Rust 侧的 serde 细节：
 
 ## 3. 订阅模型
 
-实现：client 任务内的 `attached: Vec<Vec<String>>`。
+实现：每个 path 一个 `BusState`（data 缓存、事件/数据监听器、本地 handler），由 `ClientBus` 持有并做本地引用计数；网络任务另外维护 `attached: Vec<Vec<String>>` 用于重连重放。
 
-- `ClientHandle::attach(path)` → `Command::Attach`：
-  - 未出现过则 push 到 `attached`，并向服务端发送 `attach`（如果已连接）。
-  - 已存在则去重，不重复发送。
-- `ClientHandle::detach(path)` → 从 `attached` 移除，并发送 `detach`（如果已连接）。
+- `ClientHandle::attach(path)` → 返回 `ClientBus`，引用计数 +1；首次 attach 才发送 `Command::Attach`（已连接时立即发 `attach`，未连接时由 onopen 重放）。
+- `ClientBus::detach()` 或 Drop → 引用计数 -1；归零后延迟 0ms 再清理 BusState 并发送 `Command::Detach`，用来合并同一帧内的 detach → attach。
 - 每次 WebSocket 连接成功（首次或重连）后，会把当前 `attached` 全部重发一遍；服务端 attach 是幂等的。
-- 断线期间的 attach/detach 只更新本地 `attached`；重连时自然重放。
-- UI 侧按 `path_key` 过滤 `ClientEvent`；`path_key = path.join(",")`，只在本地使用。
+- 断线期间的 attach/detach 只更新本地状态；重连时自然重放。
+- UI 侧按 Bus 的 `path_key` 路由事件；`path_key = path.join(",")`，只在本地使用。
 
 与 frontend 的差异：
 
-- 没有 `Bus` 对象、没有引用计数、没有延迟 250ms 的 teardown。当前只有一个窗口/一个订阅，所以直接用一个集合。
-- 没有“多个组件共享同一 path”的语义；如果以后增加 Detail 窗口，需要重新引入引用计数或 refcount 包装层，否则任一窗口 detach 会影响另一个。
+- path key 用 `path.join(",")`，frontend 用 `JSON.stringify(path)`。
+- 订阅语义（`ClientBus`、引用计数、0ms 延迟 teardown）已与 frontend 一致。
 
 ### path_key 的边界
 
@@ -76,39 +74,37 @@ Rust 侧的 serde 细节：
 ### 客户端发起 invoke
 
 ```rust
-ClientHandle::invoke(path, "message", vec![Value::String(text)], Some("send"))
+bus.invoke("message", vec![Value::String(text)])   // 返回 InvokeFuture
+bus.invoke_tagged("message", args, "send")          // 失败时额外触发 on_invoke_error
 ```
 
-- client 任务生成 `id`（进程号 + 原子自增），发送 `{"type":"invoke",...}`。
-- `pending: HashMap<id, Option<tag>>` 保存 tag；tag 只用于把失败结果路由回 UI。
+- `ClientBus::invoke` 生成 `id`（进程号 + 原子自增），先在 `pending` 里登记 oneshot 响应通道，再发送 `{"type":"invoke",...}`。
+- `pending: HashMap<id, PendingCall>` 同时保存 tag 与响应通道；tag 只用于把失败路由到 `on_invoke_error`。
 - 服务端返回 `result`：
-  - `isError == true` 且该 id 有 tag → 发 `ClientEvent::InvokeError { tag, message }`；
-  - 成功 → 仅从 pending 删除，**data 被丢弃**；
+  - 成功 → `Ok(data)` 交给 `InvokeFuture`；
+  - 失败 → `Err(message)` 交给 `InvokeFuture`，带 tag 时同时触发 `on_invoke_error`；
   - 未知 id（没有 pending）忽略。
-- 当前唯一的 tag 是 `"send"`；UI 只在收到该 tag 的错误时恢复草稿/显示错误。
-- 没有把成功结果返回给调用方的机制。如果未来需要返回值（例如 `memory.get`），需要扩展 `Command`/oneshot 或新的 `ClientEvent`。
+- `InstanceView::on_send` 用 `runtime.spawn` await `InvokeFuture`，失败时投递 `InstanceEvent::SendError`。
 
 ### 失败路径
 
-- 离线阶段收到 invoke：在任务循环顶部排空命令时立即发送 `InvokeError`，文案 `"WebSocket is not connected"`，不排队。更精确地说：任务刚启动、或者连接失败后的退避等待期间到达的 invoke 会走这条路径；如果 invoke 恰好落在 `connect_async` 拨号过程中，它会留在命令通道里，等连接成功后按正常 invoke 发送。与 frontend 的“CONNECTING 阶段统一排队”不完全相同。
-- 发送过程中 socket 出错/断开：跳出连接循环；此时 `pending` 中所有带 tag 的调用都会收到 `InvokeError`，文案是断开原因（如 `"发送 invoke 失败"`、`"WebSocket 错误：..."`、`"心跳超时"`）。
+- 离线阶段收到 invoke：在任务循环顶部排空命令时立即以 `"WebSocket is not connected"` reject 对应的 `InvokeFuture`（带 tag 的同时触发 `on_invoke_error`），不排队。更精确地说：任务刚启动、或者连接失败后的退避等待期间到达的 invoke 会走这条路径；如果 invoke 恰好落在 `connect_async` 拨号过程中，它会留在命令通道里，等连接成功后按正常 invoke 发送。
+- 发送过程中 socket 出错/断开：跳出连接循环；此时 `pending` 中的所有调用都会以断开原因 reject（如 `"发送 invoke 失败"`、`"WebSocket 错误：..."`、`"心跳超时"`）。
 - UI 收到错误后：如果输入框为空，恢复 `last_sent`；显示 3 秒错误行。若用户已经输入了新内容，则不覆盖。
 
 ### 服务端发起 call
 
-`ServerMessage::Call` 当前一律回复：
+`ServerMessage::Call` 通过 `ClientBus::func` / `func_async` 注册的 handler 处理：
 
-```json
-{"type":"result","id":"<原 id>","isError":true,"data":null,"error":"No handler"}
-```
-
-没有本地 handler 注册表。frontend 的 `bus.func` 能力在 Rust 侧尚未实现。若后端未来的功能依赖客户端回调，需要先补这一层。
+- 找不到 BusState → `{"type":"result","id":"<原 id>","isError":true,"error":"No bus found for path ..."}`；
+- 找不到方法 → `{"type":"result","id":"<原 id>","isError":true,"error":"No handler for method ..."}`；
+- handler 成功/失败分别回 `result.data` / `result.error`；panic 被捕获后回复错误，不断开连接。
 
 ## 5. 连接生命周期、心跳与重连
 
 ### 连接建立
 
-1. 任务循环先排空离线命令（attach/detach 更新集合，invoke 立即失败）。
+1. 任务循环先排空离线命令（attach/detach 更新本地 Bus 状态，invoke 立即以 `"WebSocket is not connected"` 失败）。
 2. `connect_async(url)`。
 3. 成功：`attempt = 0`，向 UI 发 `Connected`，发送当前 `attached` 的全部 attach。
 4. 失败：向 UI 发 `Disconnected(错误)`，指数退避后重试。
@@ -130,7 +126,7 @@ ClientHandle::invoke(path, "message", vec![Value::String(text)], Some("send"))
 ### 断开清理
 
 - 跳出连接循环后：
-  - 遍历 `pending`，为带 tag 的调用发送 `InvokeError`；
+  - 遍历 `pending`，以断开原因 reject 所有 `InvokeFuture`（带 tag 的同时触发 `on_invoke_error`）；
   - 发送 `Disconnected(reason)`；
   - 如果命令通道已关闭 → 任务结束；否则 500ms 后重连。
 - 不清理 `attached`；重连时重放。
@@ -152,46 +148,40 @@ UI 日志/错误可能看到以下来源：
 
 ## 6. UI 事件桥
 
-`ClientEvent` 定义在 `connection.rs`：
+`InstanceEvent` 定义在 `windows/instance/mod.rs`，由网络回调（tokio 线程）通过 `std::sync::mpsc` 投递给 UI：
 
 | 事件 | 负载 | UI 处理 |
 | --- | --- | --- |
 | `Connected` | — | 打印“已连接实例服务” |
 | `Disconnected(String)` | 原因 | 打印“实例服务断开：...” |
-| `Data { key, data }` | path_key + JSON | 匹配 path_key 后解析 `InstanceData`；失败保留旧值 |
-| `Event { key, event, args }` | path_key + 事件名 + 参数 | 只处理 `event == "message"`，取 `args[0]` |
-| `InvokeError { tag, message }` | 调用 tag + 原因 | 只处理 `tag == "send"` |
+| `Data(InstanceData)` | 解析后的数据 | 更新 running 与状态栏；解析失败保留旧值 |
+| `Message(InstanceMessage)` | 一条消息 | 追加到 `VecModel<ConversationLine>` |
+| `SendError(String)` | invoke 失败原因 | 草稿为空时恢复 `last_sent`，显示 3 秒错误 |
 
 pump 逻辑（`InstanceView::pump`，33ms）：
 
-1. 排空 `ClientEvent`；
-2. 排空 `GlobalHotKeyEvent`（只处理 Pressed）；
-3. 执行待定贴底重试；
-4. 执行窗口属性重试（hittest）。
+1. 排空 `InstanceEvent`；
+2. 执行待定贴底重试；
+3. 执行窗口属性重试（hittest）。
+
+全局热键不再经过 pump：X11 走 `set_event_handler`，KDE Wayland 走 KGlobalAccel；两者都经 Slint 事件循环投递到 UI 线程，见 [x11-and-placement.md §8](x11-and-placement.md#8-全局快捷键)。
 
 ## 7. 扩展指南
 
 ### 新增一个事件处理
 
 1. 确认服务端事件名与参数形状。
-2. 在 `InstanceView::handle_client_event` 的 `ClientEvent::Event` 分支增加匹配（当前只匹配 `"message"`）。
-3. 若事件属于其它 path，需要先在 UI 侧保存/比较更多 path_key；当前只保存一个 `self.path_key`。
+2. 在 `InstanceView::new` 里用 `bus.on("事件名", ...)` 注册监听，解析参数后投递新的 `InstanceEvent`，再在 `handle_instance_event` 里处理。
+3. 若事件属于其它 path，需要为该 path 再 attach 一个 Bus；当前 `InstanceView` 只 attach 一个 path。
 4. 更新 [instance-protocol.md](../reference/instance-protocol.md) 与 [instance-window.md](instance-window.md)。
 
-### 新增一个 invoke 并拿到返回值
+### 新增一个 invoke 方法
 
-当前成功结果被丢弃。最小改法：
-
-- 给 `Command::Invoke` 增加一个 `tokio::sync::oneshot::Sender<Result<Value, String>>`；
-- `pending` 保存 `Option<oneshot::Sender<...>>`（以及 tag）；
-- `handle_server_message` 在 Result 成功时发送 `data`；
-- UI 侧用 `runtime.spawn` + 再投递一个 `ClientEvent` 回到 pump，或提供回调。
-
-如果只是“发出去、失败提示”，继续用现有 tag 机制即可。
+用 `bus.invoke("memory.get", args)`，在 tokio runtime 上 await `InvokeFuture`：成功得到 `Value`，失败得到 `Err(String)`。需要 UI 提示时，把结果包成 `InstanceEvent` 投递回 UI 线程；只关心失败提示时可用 `invoke_tagged` + `on_invoke_error`。
 
 ### 新增一个订阅 path
 
-`ClientHandle::attach` 已经支持任意 path；但 UI 只保存一个 `path_key`。若要同时订阅多个 path，需要在 `InstanceView` 中维护多个 key/模型，或者恢复设计稿中的 `Bus` 层。
+`ClientHandle::attach` 已经支持任意 path 并返回 `ClientBus`；但 `InstanceView` 目前只 attach 一个 path。若要同时订阅多个 path，需要新增 controller 或在 `InstanceView` 中保存多个 Bus。
 
 ### 让自动重连可关闭
 
@@ -202,13 +192,13 @@ pump 逻辑（`InstanceView::pump`，33ms）：
 | 行为 | frontend | Rust client |
 | --- | --- | --- |
 | path key | `JSON.stringify(path)` | `path.join(",")` |
-| 订阅共享 | `ClientBus` + 引用计数 + 0ms 延迟销毁 | `attached` 集合，无引用计数 |
-| 连接未建立时 invoke | 在 CONNECTING 阶段排队 | 立即失败 |
+| 订阅共享 | `ClientBus` + 引用计数 + 0ms 延迟销毁 | `ClientBus` + 引用计数 + 0ms 延迟销毁 |
+| 连接未建立时 invoke | 在 CONNECTING 阶段排队 | 拨号中等待，退避期间立即失败 |
 | 重连后 attach | 按 busMap 重放 | 按 `attached` 重放 |
-| 消息 data | 每个 Bus 保存 | 任务不保存，UI 保存最近一次 `InstanceData` |
-| 事件监听 | Bus 分发 | UI 单点匹配 event 名 |
-| 服务端 call | 查 handler 并回包 | 一律 `No handler` |
+| 消息 data | 每个 Bus 保存 | 每个 BusState 保存 |
+| 事件监听 | Bus 分发 | Bus 分发 |
+| 服务端 call | 查 handler 并回包 | 查 Bus handler 并回包 |
 | 自动重连 | 有开关 | 总是重连 |
-| 结果数据 | Promise resolve | 成功 data 丢弃 |
+| 结果数据 | Promise resolve | `InvokeFuture` resolve |
 
-这些差异是当前“单窗口最小实现”的取舍；扩展多窗口/模块前应先补齐 Bus 与 RPC 返回。
+除 path key 与自动重连外，订阅与 RPC 语义已和 frontend 对齐。

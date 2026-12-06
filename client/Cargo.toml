@@ -11,7 +11,7 @@ slint = { version = "1.19", default-features = false, features = [
     "renderer-femtovg",
     "compat-1-2",
 ] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 tokio-tungstenite = "0.28"
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
@@ -20,6 +20,7 @@ toml = "1"
 x11rb = { version = "0.13", features = ["randr"] }
 raw-window-handle = "0.6"
 global-hotkey = "0.7"
+zbus = "5"
 
 [build-dependencies]
 slint-build = "1.19"

@@ -9,9 +9,9 @@
 - 只实现 Instance 窗口（桌宠形态为主，`pet.enabled = false` 时退化为普通原生窗）。
 - 一个进程只连接一个 WebSocket，只订阅一个 Instance path（默认 `["inst", "linghe"]`）。
 - 没有 `WindowManager`、没有多视图注册、没有托盘/通知/单实例锁。
-- 输入只发 `message` 方法，输出只处理 `data` 和 `message` 事件；服务端的 `call` 一律回错误（见 transport）。
+- 输入只发 `message` 方法，输出只处理 `data` 和 `message` 事件；服务端的 `call` 由 Bus 上注册的 handler 处理（见 transport）。
 
-这些边界是理解代码的前提：设计稿里的 `Bus` 引用计数、`ViewFactory`、`inventory`、模块窗口都还未实现。
+这些边界是理解代码的前提：设计稿里的 `ViewFactory`、`inventory`、模块窗口都还未实现；`Bus` 与引用计数已落在 `ClientBus` 上。
 
 ## 2. 运行形态
 
@@ -21,16 +21,16 @@
 │  ├─ InstanceWindow（Slint 组件，见 ui/instance/）                     │
 │  ├─ InstanceView（Rust 控制器，见 windows/instance/mod.rs）          │
 │  ├─ slint::Timer × 4：pump / auto-passive / error / save             │
-│  ├─ GlobalHotKeyManager（Super+Shift+Y）                             │
+│  ├─ GlobalHotKeyManager（X11）/ KGlobalAccel（KDE Wayland）     │
 │  └─ x11rb 连接（工作区/显示器/焦点/合成器）                           │
 └───────────────▲──────────────────────────────┬──────────────────────┘
-                │ ClientEvent (std mpsc)       │ Command (tokio unbounded)
+                │ InstanceEvent (std mpsc)     │ Command (tokio unbounded)
                 │                              ▼
 ┌───────────────┴──────────────── tokio 运行时（多线程） ───────────────┐
 │ client::connection::run                                              │
 │  ├─ tokio-tungstenite WebSocket                                      │
 │  ├─ attached: Vec<Vec<String>>                                       │
-│  ├─ pending: HashMap<id, Option<tag>>                                │
+│  ├─ pending: HashMap<id, PendingCall { tag, responder }>             │
 │  └─ 重连/心跳/服务端消息分发                                          │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -38,9 +38,9 @@
 关键约束：
 
 - Slint 组件只能在 UI 线程创建/修改；tokio 任务**不直接碰** `InstanceWindow`。
-- 所有跨线程共享都通过消息通道；UI 定时器每 33ms 拉取一次 `ClientEvent`。
+- 网络事件通过消息通道传递；UI 定时器每 33ms 拉取一次 `InstanceEvent`。全局热键的 KGlobalAccel/X11 回调经 Slint 的 `invoke_from_event_loop`/`upgrade_in_event_loop` 回 UI 线程。
 - 回调/定时器闭包只捕获 `Weak<InstanceView>`，避免 Timer→View 的强引用环。
-- `X11` 连接、`GlobalHotKeyManager`、`Timer` 都留在 UI 线程。
+- `X11` 连接、`GlobalHotKeyManager`、`Timer` 都留在 UI 线程；KGlobalAccel 信号在独立线程监听，但只通过 Slint API 回到 UI。
 
 ## 3. 依赖与特性
 
@@ -52,7 +52,8 @@
 | `slint-build` 1.19 | 编译 `ui/app.slint` | `build.rs` 固定入口 |
 | `tokio` 1.x | WebSocket 任务 | multi-thread runtime |
 | `tokio-tungstenite` 0.28 | WS 客户端 | 纯 `ws://`，未启用 TLS 相关逻辑 |
-| `global-hotkey` 0.7 | 全局快捷键 | Linux 下走 X11 |
+| `global-hotkey` 0.7 | 全局快捷键 | X11/非 KDE Wayland 走 XGrabKey |
+| `zbus` 5 | KDE Wayland 全局快捷键 | KGlobalAccel，组件 `yuluo/toggle_pet` |
 | `x11rb` 0.13（feature `randr`） | 工作区、显示器、焦点、合成器 | 需要独立于 winit 的 X 连接 |
 | `raw-window-handle` 0.6 | 从 winit 窗口取 X11 window id | 版本必须和 winit 的 rwh_06 对齐 |
 | `serde` / `serde_json` / `toml` | 协议与配置 | 注意 camelCase |
@@ -79,7 +80,7 @@ client/
    ├─ config.rs                   # config.toml / window-state.toml
    ├─ client/
    │  ├─ protocol.rs              # ClientMessage/ServerMessage/InstanceData
-   │  └─ connection.rs            # WS 任务、重连、心跳、ClientHandle/ClientEvent
+   │  └─ connection.rs            # WS 任务、重连、心跳、ClientHandle/ClientBus
    └─ windows/
       ├─ mod.rs                   # 只导出 InstanceView
       └─ instance/
@@ -104,29 +105,29 @@ client/
 1. 构造 winit 事件循环 builder，并在 Linux 上调用 `with_x11()` 强制 X11。
 2. `slint::BackendSelector` 选择 `winit` 后端。
 3. `Config::load()`、`WindowState::load()`；文件缺失/损坏时回退默认值。
-4. 建立 `std::sync::mpsc::channel::<ClientEvent>()`。
-5. 创建 tokio multi-thread runtime，启动 `client::spawn(runtime.handle(), url, ui_tx)`。
-6. `InstanceView::new`：
+4. 创建 tokio multi-thread runtime，启动 `client::spawn(runtime.handle(), url)`。
+5. `InstanceView::new`：
+   - 建立 `std::sync::mpsc::channel::<InstanceEvent>()`；
    - 计算 path（`["inst", pinned_instance]`）与 path_key；
+   - `client.attach(path)` 取得 `ClientBus`，并在 Bus 上注册 data / message 监听；
    - 创建 `InstanceWindow`，连接 X11，检测 compositor；
    - 设置 `pet` / `active` / `compositing` / `passive-opacity` / lines 模型 / 文本状态；
    - 根据 pet/normal 选择尺寸，`set_size`；pet 再计算工作区并 `set_position`；
    - 记录启动时的 X11 焦点（用于失活恢复）。
-7. `InstanceView::start`：
+6. `InstanceView::start`：
    - 注册 Slint 回调与 `on_winit_window_event`；
    - pet 下注册全局热键；注册失败则后续以 active 态启动；
    - 设置 close 处理：pet 隐藏，normal 退出事件循环；
-   - `attach(path)`；
    - 启动 33ms pump Timer，`show()`；
    - pet 下执行首次 `passivate`（进入被动、关闭鼠标命中、恢复外部焦点），或 debug 环境强制 `activate`。
-8. `ui.run()` 进入 Slint 事件循环。
-9. `run` 返回后 `save_now()` 写窗口 offset。
+7. `ui.run()` 进入 Slint 事件循环。
+8. `run` 返回后 `save_now()` 写窗口 offset。
 
 ### 退出
 
 - **normal 壳**：WM 关闭请求 → `slint::quit_event_loop()`，`run` 返回，保存状态，进程退出。
 - **pet 壳**：WM 关闭请求 → `CloseRequestResponse::HideWindow`，进程继续运行；由于当前没有托盘/退出按钮，可用退出方式是终端 Ctrl+C 或结束进程（见 known-limitations）。
-- `InstanceView` 的 `Drop` 会向 client 任务发送 `detach(path)`；client 通道关闭后任务退出，runtime 随后释放。
+- `InstanceView` 的 `ClientBus` 在 Drop 时释放引用，Bus teardown 后向 client 任务发送 `detach(path)`；client 通道关闭后任务退出，runtime 随后释放。
 
 ## 6. 数据流
 
@@ -135,22 +136,22 @@ client/
 ```mermaid
 sequenceDiagram
     participant WS as tokio WS task
-    participant CH as std mpsc<ClientEvent>
+    participant CH as std mpsc<InstanceEvent>
     participant P as UI pump (33ms)
     participant V as InstanceView
     participant U as Slint InstanceWindow
-    WS->>CH: Connected / Data / Event / Disconnected / InvokeError
+    WS->>CH: Connected / Data / Message / Disconnected / SendError
     loop 每 33ms
         P->>CH: try_recv()
-        CH-->>P: ClientEvent
-        P->>V: handle_client_event()
+        CH-->>P: InstanceEvent
+        P->>V: handle_instance_event()
         V->>U: set_running / set_status_* / lines.push()
     end
 ```
 
-- `ClientEvent::Data`：按 `path_key` 过滤，反序列化为 `InstanceData`，更新 `running` 与 `status-type/status-message`；解析失败保留上一次有效数据。
-- `ClientEvent::Event { event: "message" }`：取 `args[0]` 解析 `InstanceMessage`，追加到 `VecModel<ConversationLine>`。
-- `ClientEvent::InvokeError { tag: "send" }`：如果草稿为空则恢复上一次发送的文本，显示 3 秒错误。
+- `InstanceEvent::Data`：Bus 的 `on_data` 回调里解析为 `InstanceData`，更新 `running` 与 `status-type/status-message`；解析失败保留上一次有效数据。
+- `InstanceEvent::Message`：Bus 的 `on("message")` 回调里取 `args[0]` 解析 `InstanceMessage`，追加到 `VecModel<ConversationLine>`。
+- `InstanceEvent::SendError`：`InvokeFuture` 失败时投递；如果草稿为空则恢复上一次发送的文本，显示 3 秒错误。
 - `Connected/Disconnected`：当前只打印日志，不改变窗口可见状态。
 
 ### 6.2 UI → 服务端
@@ -159,13 +160,13 @@ sequenceDiagram
 TextInput accepted（Enter；发送按钮当前被注释）
   └─ InstanceView::on_send()
        ├─ 记录 last_sent
-       ├─ ClientHandle::invoke(path, "message", [text], tag=Some("send"))
+       ├─ ClientBus::invoke("message", [text]) → runtime.spawn 等待 InvokeFuture
        │    └─ Command::Invoke → client task → WS invoke
        ├─ 清空 draft、重新聚焦输入框
        └─ 强制贴底 + 重置自动回被动计时
 ```
 
-成功结果只用于从 pending 中移除，不携带数据回 UI；失败会变成 `InvokeError`（见 transport）。
+`InvokeFuture` 在 tokio runtime 上 await；失败时把 `InstanceEvent::SendError` 投递回 UI 线程（见 transport）。
 
 ## 7. 关键类型
 
@@ -173,8 +174,9 @@ TextInput accepted（Enter；发送按钮当前被注释）
 | --- | --- | --- |
 | `Config` / `PetConfig` / `ConnectionConfig` | `src/config.rs` | TOML 配置，带默认值与范围校验 |
 | `WindowState` / `PetWindowState` | `src/config.rs` | 仅保存 pet offset |
-| `ClientHandle` | `src/client/connection.rs` | UI 线程发命令的句柄（attach/detach/invoke） |
-| `ClientEvent` | `src/client/connection.rs` | 后台任务 → UI 的事件枚举 |
+| `ClientHandle` | `src/client/connection.rs` | 连接句柄：attach 返回 `ClientBus`、连接事件、close |
+| `ClientBus` | `src/client/connection.rs` | 一个 path 的句柄：data / on / on_data / invoke / func |
+| `InstanceEvent` | `src/windows/instance/mod.rs` | 网络回调 → UI 的事件枚举 |
 | `InstanceData` / `StatusData` / `InstanceMessage` | `src/client/protocol.rs` | 线上数据形状 |
 | `InstanceView` | `src/windows/instance/mod.rs` | 控制器；持有 UI、模型、定时器、X11、配置 |
 | `ConversationLine` / `InstanceRole` | `ui/models.slint`（Rust 侧由 `include_modules!` 生成） | Slint 模型行 |
@@ -185,16 +187,16 @@ classDiagram
     InstanceView *-- InstanceWindow
     InstanceView *-- VecModel_ConversationLine
     InstanceView *-- X11
-    InstanceView o-- ClientHandle
     InstanceView *-- Timer
-    ClientHandle ..> ClientEvent
+    InstanceView *-- ClientBus
+    ClientBus --> ClientHandle
 ```
 
 ## 8. 生命周期与所有权
 
 - `main` 持有 `Rc<InstanceView>`；`InstanceView` 持有 `InstanceWindow`。
 - Slint 回调、4 个 Timer、`on_winit_window_event` 都只捕获 `Weak<InstanceView>`；由 `self_weak` 在 `start` 中初始化。
-- `ClientHandle` 是 `Clone` 的发送端；`InstanceView` drop 时 detach；client task 检测到命令通道关闭后退出。
+- `ClientHandle` 是 `Clone` 的发送端；`InstanceView` 持有 `ClientBus`，Drop 时释放引用（Bus teardown 后发送 detach）；client task 检测到命令通道关闭后退出。
 - `X11`（内部是 `RustConnection`）只在 UI 线程创建和使用；不要跨线程传。
 - `VecModel<ConversationLine>` 由 `Rc` 持有，UI 与控制器共享同一模型；push/remove 必须发生在 UI 线程。
 
@@ -202,9 +204,9 @@ classDiagram
 
 | 设计稿 | 当前实现 | 原因/影响 |
 | --- | --- | --- |
-| `Bus` + 引用计数 + 多 path 订阅 | client task 内 `attached` 列表 + 单 path UI 过滤 | 只有一个窗口；简化 |
+| 多 path / 多窗口订阅 | `ClientBus` 已支持任意 path 与引用计数，但 UI 仍只创建一个 InstanceView | 其他视图未实现 |
 | `WindowManager` / `ViewFactory` / inventory | `main` 直接创建 `InstanceView` | 其他视图未实现 |
-| `invoke_from_event_loop` 推送 | std mpsc + 33ms Timer 轮询 | 实现简单，事件量小；代价是最多 33ms 延迟 |
+| `invoke_from_event_loop` 推送 | 网络事件用 std mpsc + 33ms Timer 轮询；全局热键用 `invoke_from_event_loop`/`upgrade_in_event_loop` | 网络事件量小、实现简单；热键需要跨线程回 UI，见 [x11-and-placement.md](x11-and-placement.md#8-全局快捷键) |
 | `ListView` | `Flickable + VerticalLayout` | 先保证贴底/交互；虚拟化留待后续 |
 | `LineEdit` | 自绘暗色 `TextInput` | 原生 LineEdit 在深色卡片上是浅色，观感不一致 |
 | 通知/托盘/单实例 | 未实现 | 见 known-limitations |

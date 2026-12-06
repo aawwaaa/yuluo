@@ -218,46 +218,138 @@ impl Future for InvokeFuture {
     }
 }
 
+/// 一个 path 的本地句柄，对应 frontend `client.ts` 里的 `ClientBus`。
+///
+/// 通过 [`ClientHandle::attach`] 获取，持有期间 path 保持订阅；数据、事件、
+/// invoke 和本地函数都挂在 Bus 上，不再需要反复传 path。
+///
+/// Bus 内部持有一个引用计数。Drop 或 [`ClientBus::detach`] 释放这一次引用，
+/// 只有同一 path 的最后一个 Bus 释放后，才会清理本地状态并发送 detach。
+pub struct ClientBus {
+    client: ClientHandle,
+    path: Vec<String>,
+    released: bool,
+}
+
+impl ClientBus {
+    fn new(client: ClientHandle, path: Vec<String>) -> Self {
+        Self {
+            client,
+            path,
+            released: false,
+        }
+    }
+
+    /// 该 Bus 订阅的 path。
+    pub fn path(&self) -> &[String] {
+        &self.path
+    }
+
+    /// 读取最近一次缓存的 data。
+    pub fn data(&self) -> Option<Value> {
+        self.client.data(&self.path)
+    }
+
+    /// 监听服务端推送的事件。返回的 `Subscription` 需要一直持有。
+    pub fn on<F>(&self, event: &str, callback: F) -> Subscription
+    where
+        F: Fn(Vec<Value>) + Send + Sync + 'static,
+    {
+        self.client.on(self.path.clone(), event, callback)
+    }
+
+    /// 监听服务端推送的数据更新；已有缓存时会立即回调一次。
+    pub fn on_data<F>(&self, callback: F) -> Subscription
+    where
+        F: Fn(&Value) + Send + Sync + 'static,
+    {
+        self.client.on_data(self.path.clone(), callback)
+    }
+
+    /// 调用远程方法（客户端调用服务端）。
+    pub fn invoke(&self, name: &str, args: Vec<Value>) -> InvokeFuture {
+        self.client.invoke(self.path.clone(), name, args, None)
+    }
+
+    /// 与 [`ClientBus::invoke`] 相同，但失败时额外触发 `on_invoke_error(tag, ...)`。
+    pub fn invoke_tagged(&self, name: &str, args: Vec<Value>, tag: &str) -> InvokeFuture {
+        self.client.invoke(self.path.clone(), name, args, Some(tag))
+    }
+
+    /// 注册一个同步的客户端本地函数，供服务端通过 `call` 调用。
+    pub fn func<F>(&self, name: &str, handler: F)
+    where
+        F: Fn(Vec<Value>) -> Result<Value, String> + Send + Sync + 'static,
+    {
+        self.client.func(self.path.clone(), name, handler);
+    }
+
+    /// 注册一个异步的客户端本地函数，供服务端通过 `call` 调用。
+    pub fn func_async<F, Fut>(&self, name: &str, handler: F)
+    where
+        F: Fn(Vec<Value>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Value, String>> + Send + 'static,
+    {
+        self.client.func_async(self.path.clone(), name, handler);
+    }
+
+    /// 释放这一次引用。与直接 Drop 等价，但语义更明确。
+    pub fn detach(mut self) {
+        self.released = true;
+        self.client.detach(self.path.clone());
+    }
+}
+
+impl Drop for ClientBus {
+    fn drop(&mut self) {
+        if !self.released {
+            self.client.detach(self.path.clone());
+        }
+    }
+}
+
 impl ClientHandle {
-    /// 订阅一个 path，并增加一次本地引用。
+    /// 获取一个 path 的 [`ClientBus`]，并增加一次本地引用。
     ///
-    /// 同一个 path 可以被多处同时使用；只有全部释放后才发送 detach。
-    pub fn attach(&self, path: Vec<String>) {
+    /// 同一个 path 可以被多处同时使用，各自拿到一个 Bus；只有全部释放后
+    /// 才清理本地状态并发送 detach。调用方持有返回的 Bus 即可，
+    /// 不需要再单独保存 path 或手动 attach。
+    pub fn attach(&self, path: Vec<String>) -> ClientBus {
         let key = path_key(&path);
+        let mut should_attach = false;
 
-        let should_attach = {
+        {
             let mut shared = lock_shared(&self.shared);
-            if shared.closed {
-                return;
+            if !shared.closed {
+                let bus = shared
+                    .buses
+                    .entry(key.clone())
+                    .or_insert_with(|| BusState::new(path.clone()));
+                bus.refs += 1;
+
+                if !bus.attached {
+                    bus.attached = true;
+                    should_attach = true;
+                }
             }
+        }
 
-            let bus = shared
-                .buses
-                .entry(key.clone())
-                .or_insert_with(|| BusState::new(path.clone()));
-            bus.refs += 1;
-
-            if bus.attached {
-                false
-            } else {
-                bus.attached = true;
-                true
-            }
-        };
-
-        if should_attach && self.tx.send(Command::Attach(path)).is_err() {
+        if should_attach && self.tx.send(Command::Attach(path.clone())).is_err() {
             // 网络任务已经退出。撤销 attached 标记，下次 attach 还能重试。
             if let Some(bus) = lock_shared(&self.shared).buses.get_mut(&key) {
                 bus.attached = false;
             }
         }
+
+        // 客户端已关闭时也返回 Bus，但不会真的订阅；释放时 detach 也是无操作。
+        ClientBus::new(self.clone(), path)
     }
 
-    /// 释放一次对 path 的引用。
+    /// 释放一次对 path 的引用（由 [`ClientBus`] 的 Drop 调用）。
     ///
     /// 引用计数归零后延迟一个任务再清理，给“同一帧内 detach 又 attach”
     /// 留出合并机会，和 frontend 的 0ms teardown 行为一致。
-    pub fn detach(&self, path: Vec<String>) {
+    fn detach(&self, path: Vec<String>) {
         let key = path_key(&path);
 
         let pending = {
@@ -303,7 +395,7 @@ impl ClientHandle {
     ///
     /// `tag` 保留原有语义：失败时额外触发 `on_invoke_error` 监听器。
     /// 不需要返回值、只关心失败提示的调用方可以忽略返回的 Future。
-    pub fn invoke(
+    fn invoke(
         &self,
         path: Vec<String>,
         name: &str,
@@ -357,15 +449,10 @@ impl ClientHandle {
         InvokeFuture { rx }
     }
 
-    /// 调用远程方法并显式获取返回值（等价于 `invoke(..., None)`）。
-    pub fn invoke_value(&self, path: Vec<String>, name: &str, args: Vec<Value>) -> InvokeFuture {
-        self.invoke(path, name, args, None)
-    }
-
     /// 监听服务端推送的事件。
     ///
     /// 返回的 `Subscription` 需要一直持有；Drop 时自动取消。
-    pub fn on<F>(&self, path: Vec<String>, event: &str, callback: F) -> Subscription
+    fn on<F>(&self, path: Vec<String>, event: &str, callback: F) -> Subscription
     where
         F: Fn(Vec<Value>) + Send + Sync + 'static,
     {
@@ -395,7 +482,7 @@ impl ClientHandle {
     /// 监听服务端推送的数据更新。
     ///
     /// 如果当前已经缓存了数据，会立即回调一次。
-    pub fn on_data<F>(&self, path: Vec<String>, callback: F) -> Subscription
+    fn on_data<F>(&self, path: Vec<String>, callback: F) -> Subscription
     where
         F: Fn(&Value) + Send + Sync + 'static,
     {
@@ -501,7 +588,7 @@ impl ClientHandle {
     }
 
     /// 注册一个同步的客户端本地函数，供服务端通过 `call` 调用。
-    pub fn func<F>(&self, path: Vec<String>, name: &str, handler: F)
+    fn func<F>(&self, path: Vec<String>, name: &str, handler: F)
     where
         F: Fn(Vec<Value>) -> Result<Value, String> + Send + Sync + 'static,
     {
@@ -513,7 +600,7 @@ impl ClientHandle {
     }
 
     /// 注册一个异步的客户端本地函数，供服务端通过 `call` 调用。
-    pub fn func_async<F, Fut>(&self, path: Vec<String>, name: &str, handler: F)
+    fn func_async<F, Fut>(&self, path: Vec<String>, name: &str, handler: F)
     where
         F: Fn(Vec<Value>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Value, String>> + Send + 'static,
@@ -536,7 +623,7 @@ impl ClientHandle {
     }
 
     /// 读取某个 path 最近一次缓存的数据。
-    pub fn data(&self, path: &[String]) -> Option<Value> {
+    fn data(&self, path: &[String]) -> Option<Value> {
         lock_shared(&self.shared)
             .buses
             .get(&path_key(path))

@@ -80,6 +80,7 @@ InstanceWindow (Window)
 | `open-detail` | callback | — | Detail 点击；当前只显示“尚未实现”错误 |
 | `activity` | callback | — | 输入/滚动活动，重置自动回被动计时 |
 | `request-passive` | callback | — | Esc；Rust 侧还有 hotkey_ok 守卫 |
+| `hotkey-toggle` | callback | — | Rust 收到全局热键后经 `invoke_hotkey_toggle()` 触发，转发到 `toggle()` |
 | `scroll-position(bool)` | callback | — | 用户滚动后报告是否贴底 |
 
 公共函数（Rust 用 `invoke_*` 调用）：
@@ -193,9 +194,9 @@ Flickable {
 - 发送流程：
   1. 读取 `draft`（允许空字符串，和 frontend 一致）；
   2. 记录到 `last_sent`；
-  3. `ClientHandle::invoke(path, "message", [text], tag=Some("send"))`；
+  3. `bus.invoke("message", [text])`，并在 tokio runtime 上 await `InvokeFuture`；
   4. 清空 draft、重新聚焦输入框、强制贴底、重置自动回被动；
-  5. 失败（InvokeError tag=send）时：若 draft 仍为空，恢复 `last_sent`；显示 3 秒 `error-text`。
+  5. 失败（`InvokeFuture` 返回 `Err`，投递为 `InstanceEvent::SendError`）时：若 draft 仍为空，恢复 `last_sent`；显示 3 秒 `error-text`。
 - 不做本地乐观消息：只有服务端回推 `message` 事件后才显示。
 - IME/剪贴板/选区/撤销由 `TextInput` 负责；代码没有手动调用 winit 的 IME API。Enter 提交、中文组合输入需要在真实输入法下手工验证。
 - Esc 由外层 `FocusScope.key-pressed` 处理（冒泡阶段，不是 capture）；如果输入法/输入框消费了 Esc，则不会回被动。
@@ -219,8 +220,8 @@ Flickable {
 stateDiagram-v2
     [*] --> Passive: pet 启动（hotkey 可用）
     [*] --> Active: pet 启动（hotkey 不可用或 YULUO_DEBUG_ACTIVE）
-    Passive --> Active: Super+Shift+Y
-    Active --> Passive: Super+Shift+Y / Esc / 15s 无操作
+    Passive --> Active: Super+M
+    Active --> Passive: Super+M / Esc / 15s 无操作
     Active --> Hidden: WM close request（active 保持 true）
     Passive --> Hidden: WM close request（active 保持 false）
     Hidden --> Active: 热键且 active == false（show + activate）
@@ -251,7 +252,7 @@ stateDiagram-v2
 
 | 触发 | 行为 |
 | --- | --- |
-| `Super+Shift+Y` pressed | `toggle()`；隐藏时先 `show()` |
+| `Super+M` pressed | `toggle()`；隐藏时先 `show()` |
 | Esc | 仅 pet、active、hotkey_ok 时 passivate |
 | 15s 无活动 | 自动 passivate（条件同上） |
 | 输入编辑 / 对话滚动 / 发送 | `activity` → 重置自动回被动计时 |

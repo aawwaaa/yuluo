@@ -1,4 +1,4 @@
 pub mod connection;
 pub mod protocol;
 
-pub use connection::{ClientHandle, Subscription, spawn};
+pub use connection::{ClientBus, ClientHandle, Subscription, spawn};
