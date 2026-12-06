@@ -28,13 +28,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
     let state = WindowState::load();
 
-    let (ui_tx, ui_rx) = std::sync::mpsc::channel();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let client = client::spawn(runtime.handle(), config.connection.url.clone(), ui_tx);
+    let client = client::spawn(runtime.handle(), config.connection.url.clone());
 
-    let view = InstanceView::new(config, state, client, ui_rx)?;
+    let view = InstanceView::new(config, state, client, runtime.handle().clone())?;
     view.start();
     view.run()?;
     view.save_now();

@@ -5,7 +5,7 @@ mod x11;
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -17,21 +17,35 @@ use slint::{
 };
 
 use crate::client::protocol::{InstanceData, InstanceMessage, path_key};
-use crate::client::{ClientEvent, ClientHandle};
+use crate::client::{ClientHandle, Subscription};
 use crate::config::{Config, WindowState};
 use crate::{ConversationLine, InstanceRole, InstanceWindow};
 
 use placement::Rect;
 use x11::X11;
 
+/// 网络回调运行在 tokio 线程；所有 UI 更新统一通过这个事件通道回到主线程。
+enum InstanceEvent {
+    Connected,
+    Disconnected(String),
+    Data(InstanceData),
+    Message(InstanceMessage),
+    SendError(String),
+}
+
 pub struct InstanceView {
     ui: InstanceWindow,
     config: Config,
     pet_shell: bool,
     path: Vec<String>,
-    path_key: String,
     client: ClientHandle,
-    events: RefCell<Receiver<ClientEvent>>,
+    events: RefCell<Receiver<InstanceEvent>>,
+    events_tx: Sender<InstanceEvent>,
+    runtime: tokio::runtime::Handle,
+    _data_subscription: Subscription,
+    _message_subscription: Subscription,
+    _connected_subscription: Subscription,
+    _disconnected_subscription: Subscription,
     x11: Option<X11>,
     window_state: RefCell<WindowState>,
     lines: Rc<VecModel<ConversationLine>>,
@@ -58,10 +72,51 @@ impl InstanceView {
         config: Config,
         window_state: WindowState,
         client: ClientHandle,
-        events: Receiver<ClientEvent>,
+        runtime: tokio::runtime::Handle,
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let path = vec!["inst".to_string(), config.pet.pinned_instance.clone()];
         let path_key = path_key(&path);
+
+        let (events_tx, events_rx) = std::sync::mpsc::channel();
+
+        let data_subscription = {
+            let tx = events_tx.clone();
+            let error_key = path_key.clone();
+            client.on_data(path.clone(), move |data| {
+                match serde_json::from_value::<InstanceData>(data.clone()) {
+                    Ok(data) => {
+                        let _ = tx.send(InstanceEvent::Data(data));
+                    }
+                    Err(err) => eprintln!("InstanceData 解析失败（{error_key}）：{err}"),
+                }
+            })
+        };
+        let message_subscription = {
+            let tx = events_tx.clone();
+            client.on(path.clone(), "message", move |args| {
+                if let Some(arg) = args.first() {
+                    match serde_json::from_value::<InstanceMessage>(arg.clone()) {
+                        Ok(message) => {
+                            let _ = tx.send(InstanceEvent::Message(message));
+                        }
+                        Err(err) => eprintln!("message 事件解析失败：{err}"),
+                    }
+                }
+            })
+        };
+        let connected_subscription = {
+            let tx = events_tx.clone();
+            client.on_connected(move || {
+                let _ = tx.send(InstanceEvent::Connected);
+            })
+        };
+        let disconnected_subscription = {
+            let tx = events_tx.clone();
+            client.on_disconnected(move |reason| {
+                let _ = tx.send(InstanceEvent::Disconnected(reason.to_string()));
+            })
+        };
+
         let ui = InstanceWindow::new()?;
         let x11 = X11::connect();
         let compositing = x11.as_ref().map(X11::compositing).unwrap_or(true);
@@ -112,9 +167,14 @@ impl InstanceView {
             config,
             pet_shell,
             path,
-            path_key,
             client,
-            events: RefCell::new(events),
+            events: RefCell::new(events_rx),
+            events_tx,
+            runtime,
+            _data_subscription: data_subscription,
+            _message_subscription: message_subscription,
+            _connected_subscription: connected_subscription,
+            _disconnected_subscription: disconnected_subscription,
             x11,
             window_state: RefCell::new(window_state),
             lines,
@@ -295,7 +355,7 @@ impl InstanceView {
         let events = self.events.borrow();
         loop {
             match events.try_recv() {
-                Ok(event) => self.handle_client_event(event),
+                Ok(event) => self.handle_instance_event(event),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => break,
             }
@@ -320,27 +380,13 @@ impl InstanceView {
         }
     }
 
-    fn handle_client_event(&self, event: ClientEvent) {
+    fn handle_instance_event(&self, event: InstanceEvent) {
         match event {
-            ClientEvent::Connected => eprintln!("已连接实例服务"),
-            ClientEvent::Disconnected(reason) => eprintln!("实例服务断开：{reason}"),
-            ClientEvent::Data { key, data } if key == self.path_key => {
-                match serde_json::from_value::<InstanceData>(data) {
-                    Ok(data) => self.apply_data(data),
-                    Err(err) => eprintln!("InstanceData 解析失败（{}）：{err}", self.path_key),
-                }
-            }
-            ClientEvent::Event { key, event, args }
-                if key == self.path_key && event == "message" =>
-            {
-                if let Some(arg) = args.first() {
-                    match serde_json::from_value::<InstanceMessage>(arg.clone()) {
-                        Ok(message) => self.append_message(&message),
-                        Err(err) => eprintln!("message 事件解析失败：{err}"),
-                    }
-                }
-            }
-            ClientEvent::InvokeError { tag, message } if tag == "send" => {
+            InstanceEvent::Connected => eprintln!("已连接实例服务"),
+            InstanceEvent::Disconnected(reason) => eprintln!("实例服务断开：{reason}"),
+            InstanceEvent::Data(data) => self.apply_data(data),
+            InstanceEvent::Message(message) => self.append_message(&message),
+            InstanceEvent::SendError(message) => {
                 if self.ui.get_draft().is_empty()
                     && let Some(text) = self.last_sent.borrow().clone()
                 {
@@ -348,7 +394,6 @@ impl InstanceView {
                 }
                 self.show_error(format!("发送失败：{message}"));
             }
-            _ => {}
         }
     }
 
@@ -405,12 +450,17 @@ impl InstanceView {
     fn on_send(&self) {
         let text = self.ui.get_draft().to_string();
         *self.last_sent.borrow_mut() = Some(text.clone());
-        self.client.invoke(
-            self.path.clone(),
-            "message",
-            vec![Value::String(text)],
-            Some("send"),
-        );
+
+        let future =
+            self.client
+                .invoke_value(self.path.clone(), "message", vec![Value::String(text)]);
+        let tx = self.events_tx.clone();
+        self.runtime.spawn(async move {
+            if let Err(message) = future.await {
+                let _ = tx.send(InstanceEvent::SendError(message));
+            }
+        });
+
         self.ui.set_draft(SharedString::from(""));
         self.ui.invoke_focus_input();
         self.stick_to_bottom.set(true);
