@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 
 export component StatusBar inherits Rectangle {
     in property <bool> running: false;
+    in property <bool> active: true;
     in property <string> status-type: "";
     in property <string> status-message: "";
     callback open-detail();
@@ -55,6 +56,7 @@ export component StatusBar inherits Rectangle {
                 height: 100%;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+                visible: root.active;
             }
 
             TouchArea {

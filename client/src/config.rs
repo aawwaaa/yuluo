@@ -48,7 +48,7 @@ impl Default for PetConfig {
         Self {
             enabled: true,
             pinned_instance: "linghe".into(),
-            passive_opacity: 0.55,
+            passive_opacity: 0.0,
             auto_passive_secs: 15,
             width: 380,
             height: 560,

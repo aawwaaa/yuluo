@@ -8,7 +8,7 @@ export component InstanceWindow inherits Window {
     in property <bool> pet: true;
     in property <bool> active: false;
     in property <bool> compositing: true;
-    in property <float> passive-opacity: 0.55;
+    in property <float> passive-opacity: 0;
     in property <[ConversationLine]> lines;
     in property <bool> running: false;
     in property <string> status-type: "";
@@ -27,7 +27,7 @@ export component InstanceWindow inherits Window {
 
     title: title-text;
     no-frame: pet;
-    always-on-top: pet;
+    always-on-top: true;
     background: transparent;
 
     FocusScope {
@@ -45,10 +45,11 @@ export component InstanceWindow inherits Window {
             background: root.compositing
                 ? Theme.bg.with-alpha(root.pet && !root.active ? root.passive-opacity : 1.0)
                 : Theme.bg;
-            border-width: root.pet ? 1px : 0px;
+            border-width: root.pet && root.active ? 1px : 0px;
             border-color: Theme.border;
             border-radius: root.compositing && root.pet ? Theme.radius-lg : 0px;
             clip: true;
+            opacity: root.pet && !root.active? 0.5: 1.0;
 
             VerticalLayout {
                 if root.pet && root.active : Rectangle {
@@ -79,18 +80,23 @@ export component InstanceWindow inherits Window {
                 }
 
                 StatusBar {
-                    visible: root.active || !root.pet;
                     running: root.running;
+                    active: root.active || !root.pet;
                     status-type: root.status-type;
                     status-message: root.status-message;
                     open-detail => { root.open-detail(); }
                 }
 
-                composer := Composer {
-                    visible: root.active || !root.pet;
-                    draft <=> root.draft;
-                    activity => { root.activity(); }
-                    send => { root.send(); }
+                Rectangle {
+                    clip: true;
+                    height: root.active || !root.pet? composer.preferred-height: 0px;
+
+                    composer := Composer {
+                        visible: root.active || !root.pet;
+                        draft <=> root.draft;
+                        activity => { root.activity(); }
+                        send => { root.send(); }
+                    }
                 }
 
                 if root.error-text != "" : Rectangle {
