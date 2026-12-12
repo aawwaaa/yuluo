@@ -1,5 +1,5 @@
 import type { ClientBusIAgentManager, ClientBusIInstanceManager } from "protocol";
-import type { FC } from "react";
+import { useRef, type FC, type SubmitEvent } from "react";
 import { Instance } from "./comps/Instance";
 
 import "./App.css"
@@ -14,6 +14,18 @@ export const App: FC<{}> = ({}) => {
   const [_2, {instances}] = useClientBus<ClientBusIInstanceManager>(["inst"], {
     instances: []
   })
+
+  const openInputRef = useRef<HTMLInputElement>(null)
+  const submit = (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const value = openInputRef.current?.value ?? ""
+    const path = value.split(",")
+    const type = {
+      "agent": "agent",
+      "inst": "inst"
+    }[path[0]] ?? "???"
+    openRef(type, path)
+  }
   
   return <div id="app">
     <WindowManager>
@@ -32,6 +44,9 @@ export const App: FC<{}> = ({}) => {
             <a onClick={() => openRef("inst", a)}>{n}</a>
           </li>)}
         </ul>
+        <form onSubmit={submit}>
+          <input placeholder="open" ref={openInputRef}></input>
+        </form>
       </div>
       <Instance path={["inst", "linghe"]} />
     </WindowManager>

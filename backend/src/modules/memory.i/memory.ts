@@ -61,6 +61,7 @@ export class IMMemory extends InstanceModule {
   // -------------------------------------------------------------------------
 
   data: DataHandle
+  persistData: DataFileHandle<string>
   moduleData: DataFileHandle<{
     checkpoint: string,
     proceedingMemorize: [string, AgentJobData][],
@@ -68,7 +69,6 @@ export class IMMemory extends InstanceModule {
     config: IMMemoryConfig,
     proceedingCompact: AgentJobData | null,
 
-    persist: string,
     notes: string[]
   }>
 
@@ -102,6 +102,7 @@ export class IMMemory extends InstanceModule {
     this.client = inst.client.child<ClientBusIMemory>(id)
 
     this.moduleData = this.data.file("_module")
+    this.persistData = this.data.raw("persist.md")
     this.database = new MemoryDatabase(this.data.child("_database"))
     this.configData = { ...DEFAULT_CONFIG }
 
@@ -129,9 +130,23 @@ export class IMMemory extends InstanceModule {
       await this.createCompact()
     })
     this.client.handle("list", async (path: string) => {
-      return this.data.list(path).filter(a => a != "_module.json" && a != "_database")
+      const virtual = []
+      if ([""].includes(path.trim())) virtual.push("persist");
+      if (["persist"].includes(path.trim())) return ["$persist.md"]
+      return virtual.concat(this.data.list(path).filter(a => a != "_module.json" && a != "_database"))
     })
-    this.client.handle("get", async (cp: string) => this.get(cp))
+    this.client.handle("get", async (cp: string) => {
+      if (cp == "persist/$persist") return {
+        checkpoint: "persist/$persist",
+        created: 0,
+        abstract: "",
+        emotion: "",
+        detail: this.persist,
+        keep: "",
+        compact: ""
+      }
+      return this.get(cp)
+    })
     // this.client.handle("delete", async (cp: string) => this.delete(cp))
   }
 
@@ -157,8 +172,7 @@ export class IMMemory extends InstanceModule {
       actives: [],
       config: { ...DEFAULT_CONFIG },
       proceedingCompact: null,
-      notes: [],
-      persist: ""
+      notes: []
     })
     this.checkpoint = d.checkpoint
     this.actives = d.actives
@@ -166,7 +180,7 @@ export class IMMemory extends InstanceModule {
     this.proceedingMemorize = Object.fromEntries(d.proceedingMemorize.map(([k, v]) => ([k, IMMemory.jobMemorize.load(v)!])))
     this.proceedingCompact = IMMemory.jobCompact.load(d.proceedingCompact)
 
-    this.persist = d.persist
+    this.persist = this.persistData.load("")
     this.notes = d.notes
 
     this.sync()
@@ -183,9 +197,9 @@ export class IMMemory extends InstanceModule {
       proceedingMemorize: Object.entries(this.proceedingMemorize).map(a => [a[0], a[1].save()]),
       config: this.configData,
       proceedingCompact: this.proceedingCompact?.save() ?? null,
-      persist: this.persist,
       notes: this.notes,
     })
+    this.persistData.save(this.persist)
   }
 
   sync() {
