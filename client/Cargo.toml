@@ -10,6 +10,7 @@ slint = { version = "1.19", default-features = false, features = [
     "unstable-winit-030",
     "renderer-femtovg",
     "compat-1-2",
+    "system-tray",
 ] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 tokio-tungstenite = "0.28"
@@ -21,6 +22,8 @@ x11rb = { version = "0.13", features = ["randr"] }
 raw-window-handle = "0.6"
 global-hotkey = "0.7"
 zbus = "5"
+# 托盘图标来自 icon.svg；Slint 未启用 svg 解码，自己用 resvg 渲染。
+resvg = { version = "0.49", default-features = false }
 
 [build-dependencies]
 slint-build = "1.19"

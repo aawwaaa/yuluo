@@ -4,6 +4,9 @@
 
 ## 1. 已具备的能力
 
+- 托盘图标与原生菜单（`实例` 子菜单 / `配置` / `退出`），图标来自 `client/icon.svg`；
+- 配置界面：左栏配置组、右栏字段（文本框 / 勾选框），读改写回 `config.toml`；
+- 实例列表来自 `["inst"]`；从托盘打开普通 Instance 窗口，同一实例重复打开只聚焦；
 - Instance 窗口 pet/normal 两种壳；
 - WS 连接、`ClientBus`（attach/detach、引用计数、data/事件/invoke/func）、data/message 事件、重连、心跳；
 - 消息模型/角色分组/气泡/info/自动贴底/裁剪；
@@ -18,7 +21,7 @@
 提交 `127a989 client: instance` 之后，工作树里有这些未提交改动：
 
 1. `client/src/windows/instance/` 按职能拆成多个文件：`mod.rs` 只留 `InstanceView` 结构体/字段与 `InstanceEvent`，实现在 `lifecycle.rs`、`callbacks.rs`、`window.rs`、`events.rs`、`expiry.rs`、`activation.rs`。拆分只搬家，行为不变；文档里的文件路径已按新结构更新。
-2. 新增消息自动移除：顶层配置 `message_auto_remove`（默认 60s，`0` 关闭），到期向上淡出后删除；`ConversationLine` 因此多了 `deadline`/`leaving`，见 [instance-window.md §5.1](instance-window.md#51-消息自动移除)。
+2. 新增消息自动移除：`[pet]` 的 `message_auto_remove`（默认 60s，`0` 关闭），到期向上淡出后删除；`ConversationLine` 因此多了 `deadline`/`leaving`，见 [instance-window.md §5.1](instance-window.md#51-消息自动移除)。
 3. `client/ui/instance/composer.slint` 的 `send-button` 整块被注释：
    - UI 上没有“发送”按钮，只能按 Enter 发送；
    - 回调与 Rust 逻辑仍然存在，恢复方法见 [maintenance.md](maintenance.md#25-恢复发送按钮)；
@@ -37,8 +40,9 @@
 | Detail 窗口 | 点击 Detail 只显示 3s 错误“Detail 窗口尚未实现” | 无法查看 modules/agent | `InstanceData.agent/modules` 已解析但未用 |
 | 模块 UI | 主窗口不渲染 modules | 与 frontend 当前空模块行为一致，但功能缺失 | 需要模块注册/窗口 |
 | 通知 | 没有通知投递 | 被动时新 instance 消息无桌面提醒 | 设计稿的 §7.13 未实现 |
-| 托盘 | 没有托盘菜单 | pet 壳没有显示/退出入口 | 设计稿的系统集成未实现 |
-| 单实例 | 未实现 | 多次启动会创建多个进程/连接 | 依赖 `single-instance`，当前无依赖 |
+| 单实例 | 未实现 | 多次启动会创建多个进程/连接（多个托盘图标） | 依赖 `single-instance`，当前无依赖 |
+| 托盘左键激活桌宠 | KDE 在有菜单时左键直接弹原生菜单，不会给应用 Activate | 左键是“打开菜单”而不是“激活桌宠” | 平台行为；`clicked` 只在宿主发送 Activate 时触发 |
+| 配置热重载 | 保存后只写文件，已打开的窗口/桌宠不重建 | 改桌宠尺寸/透明度等要重启进程 | 见 configuration.md |
 | 多视图 WindowManager | 没有 `View`/`ViewFactory`/inventory | 只能显示 Instance | 设计稿的大部分架构未落地 |
 | normal 窗口几何持久化 | 只保存 pet offset | normal 重启后位置/大小丢失 | 设计稿有 `window-state.instance.*` |
 | 任务栏 hint | `pet.show_in_taskbar` 只解析，不生效 | 桌宠仍会出现在任务栏/alt-tab | `_NET_WM_DESKTOP = 0xFFFFFFFF` 已实现（跨桌面），`_NET_WM_STATE_SKIP_TASKBAR` 未实现 |
@@ -95,8 +99,8 @@
 - 发送失败只在草稿为空时恢复上次文本。
 - Detail 的错误提示 3 秒后自动消失。
 - normal 壳的 `pet.width/height` 被忽略，固定 480×640。
-- normal 壳关闭会退出进程；pet 壳关闭只隐藏，且没有托盘可以重新显示（只能按 `Super+M` 或重启进程）。
-- 当前没有显式“退出应用”的 UI。
+- 普通窗口壳关闭只销毁该窗口（从注册表摘掉），进程继续跑；pet 壳关闭只隐藏，可从托盘重新激活。
+- 退出应用走托盘菜单的 `退出`；窗口的关闭按钮不会退出进程。
 - **隐藏与 active 不是独立状态**：WM close 只隐藏，不修改 active、不停止自动回被动 Timer；从 active 隐藏后按热键会 show + passivate，从 passive 隐藏后才会 show + activate。若要统一恢复策略，需要改 `on_close_requested/toggle`。
 - 任务栏 hint 未实现，桌宠可能出现在任务栏/alt-tab；跨桌面已通过 `_NET_WM_DESKTOP = 0xFFFFFFFF` 实现。
 - 消息在 `message_auto_remove` 秒后消失（默认 60s，`0` 关闭）；`max_lines` 裁剪是立即删除、不播淡出。
@@ -117,9 +121,9 @@
 
 1. Detail 窗口 + modules 展示（复用 `ClientBus` 的 path 共享即可）。
 2. 通知投递（notify-rust 或 DBus）。
-3. 托盘菜单 + 退出入口。
-4. normal 窗口几何持久化。
-5. 可配置热键 / 关闭自动回被动。
+3. normal 窗口几何持久化。
+4. 可配置热键 / 关闭自动回被动。
+5. 配置热重载（保存后不必重启进程）。
 
 ### P2（架构扩展）
 

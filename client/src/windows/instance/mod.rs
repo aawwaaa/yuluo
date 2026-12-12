@@ -27,7 +27,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::{Receiver, Sender};
 
-use slint::{Timer, VecModel};
+use slint::{ComponentHandle, Timer, VecModel};
 
 use crate::client::protocol::{InstanceData, InstanceMessage};
 use crate::client::{ClientBus, Subscription};
@@ -46,13 +46,26 @@ enum InstanceEvent {
     SendError(String),
 }
 
+/// Instance 窗口的两种形态。
+#[derive(Clone, Debug)]
+pub enum Shell {
+    /// 桌宠壳：无边框、贴角、passive/active 状态机。
+    Pet,
+    /// 普通窗口壳：由托盘/菜单打开，显示指定实例。
+    Window { instance: String },
+}
+
 /// 一个 Instance 窗口（桌宠壳或普通窗口）。
 ///
 /// 字段按职能分给各子模块里的 `impl InstanceView` 使用。
 pub struct InstanceView {
     ui: InstanceWindow,
     config: Config,
+    /// 实例名（path 的第二段）。
+    instance: String,
     pet_shell: bool,
+    /// 普通窗口壳被关闭时的回调；由 `App` 注册，用来把窗口从注册表里摘掉。
+    close_hook: RefCell<Option<Box<dyn FnOnce()>>>,
     bus: ClientBus,
     events: RefCell<Receiver<InstanceEvent>>,
     events_tx: Sender<InstanceEvent>,
@@ -81,4 +94,35 @@ pub struct InstanceView {
     attr_retries: Cell<u32>,
     scroll_retries: Cell<u8>,
     stick_to_bottom: Cell<bool>,
+}
+
+impl InstanceView {
+    /// 注册“窗口壳被关闭”的回调：`App` 用它把窗口从注册表里摘掉。
+    pub fn set_close_hook(&self, hook: Box<dyn FnOnce()>) {
+        *self.close_hook.borrow_mut() = Some(hook);
+    }
+
+    /// 调用并清空关闭回调。
+    ///
+    /// 不能在 `on_close_requested` 里直接 Drop 自己：回调栈还在组件内部，
+    /// 由 `App` 通过 `invoke_from_event_loop` 延后到本轮事件之后。
+    pub(super) fn invoke_close_hook(&self) {
+        if let Some(hook) = self.close_hook.borrow_mut().take() {
+            hook();
+        }
+    }
+
+    /// 托盘/菜单入口：把窗口显示出来并聚焦；pet 壳进入 active 态。
+    pub fn show_and_focus(&self) {
+        if !self.ui.window().is_visible()
+            && let Err(err) = self.ui.show()
+        {
+            eprintln!("显示 Instance 窗口失败：{err}");
+        }
+        if self.pet_shell {
+            self.activate();
+        } else {
+            pet::focus(self.ui.window());
+        }
+    }
 }

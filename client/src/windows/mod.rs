@@ -1,3 +1,5 @@
+pub mod config;
 pub mod instance;
 
-pub use instance::InstanceView;
+pub use config::ConfigView;
+pub use instance::{InstanceView, Shell};

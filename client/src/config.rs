@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -39,7 +39,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             connection: ConnectionConfig::default(),
-            pet: PetConfig::default()
+            pet: PetConfig::default(),
         }
     }
 }
@@ -67,7 +67,7 @@ impl Default for PetConfig {
             click_through: true,
             show_in_taskbar: false,
             monitor: "primary".into(),
-            message_auto_remove: 60
+            message_auto_remove: 60,
         }
     }
 }
@@ -108,14 +108,18 @@ pub fn window_state_path() -> PathBuf {
 }
 
 impl Config {
+    /// 从 TOML 文本解析并做范围校验。
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut config = toml::from_str::<Config>(text).map_err(|err| err.to_string())?;
+        config.validate();
+        Ok(config)
+    }
+
     pub fn load() -> Self {
         let path = config_path();
         match fs::read_to_string(&path) {
-            Ok(text) => match toml::from_str::<Config>(&text) {
-                Ok(mut cfg) => {
-                    cfg.validate();
-                    cfg
-                }
+            Ok(text) => match Config::parse(&text) {
+                Ok(config) => config,
                 Err(err) => {
                     eprintln!("配置解析失败（{}）：{err}，使用默认配置", path.display());
                     Config::default()
@@ -125,7 +129,18 @@ impl Config {
         }
     }
 
-    fn validate(&mut self) {
+    /// 序列化成 `config.toml` 的文本（字段顺序固定，便于人读）。
+    pub fn to_toml(&self) -> Result<String, String> {
+        toml::to_string(self).map_err(|err| err.to_string())
+    }
+
+    /// 原子写回 `config.toml`。
+    pub fn save(&self) -> Result<(), String> {
+        let text = self.to_toml()?;
+        write_atomically(&config_path(), &text)
+    }
+
+    pub fn validate(&mut self) {
         self.pet.passive_opacity = self.pet.passive_opacity.clamp(0.2, 1.0);
         self.pet.width = self.pet.width.clamp(240, 1600);
         self.pet.height = self.pet.height.clamp(240, 1600);
@@ -133,6 +148,29 @@ impl Config {
         self.pet.margin = self.pet.margin.clamp(0, 400);
         self.pet.message_auto_remove = self.pet.message_auto_remove.min(86_400);
     }
+}
+
+/// 写文件：先写 `.tmp` 再 rename，避免写一半留下坏配置。
+pub fn write_atomically(path: &Path, text: &str) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Err(format!("无法确定目录：{}", path.display()));
+    };
+    if let Err(err) = fs::create_dir_all(parent) {
+        return Err(format!("创建配置目录失败（{}）：{err}", parent.display()));
+    }
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config".to_string());
+    let tmp = parent.join(format!("{file_name}.tmp"));
+    if let Err(err) = fs::write(&tmp, text) {
+        return Err(format!("写入 {} 失败：{err}", tmp.display()));
+    }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("替换 {} 失败：{err}", path.display()));
+    }
+    Ok(())
 }
 
 impl WindowState {
@@ -146,12 +184,6 @@ impl WindowState {
 
     pub fn save(&self) {
         let path = window_state_path();
-        if let Some(parent) = path.parent()
-            && let Err(err) = fs::create_dir_all(parent)
-        {
-            eprintln!("创建配置目录失败（{}）：{err}", parent.display());
-            return;
-        }
         let text = match toml::to_string(self) {
             Ok(text) => text,
             Err(err) => {
@@ -159,14 +191,8 @@ impl WindowState {
                 return;
             }
         };
-        let tmp = path.with_extension("toml.tmp");
-        if let Err(err) = fs::write(&tmp, text) {
-            eprintln!("写入窗口状态失败（{}）：{err}", tmp.display());
-            return;
-        }
-        if let Err(err) = fs::rename(&tmp, &path) {
-            eprintln!("替换窗口状态失败（{}）：{err}", path.display());
-            let _ = fs::remove_file(&tmp);
+        if let Err(err) = write_atomically(&path, &text) {
+            eprintln!("保存窗口状态失败：{err}");
         }
     }
 }

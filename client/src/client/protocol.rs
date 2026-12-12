@@ -61,6 +61,25 @@ pub enum ServerMessage {
     Ping,
 }
 
+/// `["inst"]` 的 data 形状，对应 protocol/base.ts 的 ClientBusIInstanceManager。
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InstanceManagerData {
+    /// `[name, path]`：实例名和它的 Bus 路径。
+    pub instances: Vec<(String, Vec<String>)>,
+}
+
+impl InstanceManagerData {
+    /// 实例名列表（托盘菜单/左栏用）。
+    pub fn names(&self) -> Vec<String> {
+        self.instances
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+}
+
 /// `["inst", "linghe"]` 的 data 形状，对应 protocol/base.ts 的 ClientBusIInstance。
 #[allow(dead_code)]
 #[derive(Debug, Clone, Default, Deserialize)]

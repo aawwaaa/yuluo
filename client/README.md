@@ -1,22 +1,26 @@
 # yuluo Client（Rust + Slint）
 
-yuluo 的桌面客户端，当前实现 **Instance 窗口**（桌宠形态）。
+yuluo 的桌面客户端：托盘 + Instance 窗口（桌宠 / 普通窗口）+ 图形化配置。
 
 ## 已实现
 
-- 通过 WebSocket（`ws://127.0.0.1:5172/api/ws`）连接实例服务，订阅 `["inst", <name>]` 的 data/event。
+- 通过 WebSocket（`ws://127.0.0.1:5172/api/ws`）连接实例服务：`["inst"]` 拿实例列表，`["inst", <name>]` 订阅 data/event。
+- 托盘：图标由 `icon.svg` 渲染（Slint 内置 `SystemTrayIcon`，Linux 走 StatusNotifierItem/ksni）。
+  - 原生菜单：`实例`（列出所有实例，点开对应普通窗口）、`配置`、`退出`；KDE 下左键/右键都弹这份菜单。
+  - 若宿主发送 Activate（左键），有桌宠则激活桌宠。
 - 桌宠窗口：无边框、置顶、右下角贴角、被动态半透明/鼠标穿透、激活态显示输入区与状态栏。
-- `Super+M` 切换被动/激活；Esc 或 15s 无操作回被动；失活时恢复先前 X11 焦点。KDE Wayland 下通过 KGlobalAccel 注册，按键由 KWin 消费，不会透给焦点应用。
+- `Super+M` 切换被动/激活；Esc 或 `auto_passive_secs` 无操作回被动；失活时恢复先前 X11 焦点。KDE Wayland 下通过 KGlobalAccel 注册。
+- 普通窗口：托盘菜单里点实例打开（480×640，标题 `inst@<name>`）；重复点聚焦已有窗口，关闭后从注册表摘掉。
+- 配置界面：左栏配置组（连接 / 桌宠），右栏字段（输入框 / 勾选框），保存写回 `config.toml`；文件里缺的字段用默认值补齐后照样显示。
 - 消息渲染：user 右侧主色气泡、instance/other 左侧深色气泡、info 灰色小字；连续同角色只显示一次标签；自动贴底。
 - 消息自动移除：每条消息 `message_auto_remove` 秒后向上淡出并从列表移除（默认 60s，0 = 不移除）。
-- 发送：输入框 + 发送按钮/Enter，调用 `invoke("message", [text])`；失败时恢复草稿并提示。
-- 位置持久化：距右下角的 offset 保存到 `window-state.toml`，重启恢复并 clamp 到 `_NET_WORKAREA`。
-- 配置：`~/.config/yuluo-client/config.toml`（见下）。
-- `pet.enabled = false` 时以普通原生窗口启动（用于没有桌宠的场景）。
+- 发送：输入框 Enter 发送，调用 `invoke("message", [text])`；失败时恢复草稿并提示。
+- 位置持久化：桌宠距右下角的 offset 保存到 `window-state.toml`，重启恢复并 clamp 到 `_NET_WORKAREA`。
+- `pet.enabled = false` 时不创建桌宠窗口，只留托盘（适合“托盘常驻 + 按需开窗”）。
 
 ## 未实现
 
-Dashboard / AgentSession / Memory / Module Detail / Settings / 托盘 / 通知投递 / 多视图 WindowManager。Detail 按钮目前给出“尚未实现”提示。
+Dashboard / AgentSession / Memory / Module Detail / Settings / 通知投递 / 单实例 / 通用 WindowManager。Detail 按钮目前给出“尚未实现”提示。
 
 ## 构建与运行
 
@@ -34,30 +38,40 @@ cargo run
 SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 ```
 
-调试：debug 构建下设置 `YULUO_DEBUG_ACTIVE=1` 可直接以激活态启动。
+调试：
+
+- debug 构建下设置 `YULUO_DEBUG_ACTIVE=1` 可直接以激活态启动；
+- 用独立的配置目录测试，避免写入真实配置：
+
+```sh
+XDG_CONFIG_HOME="$PWD/target/xtest" cargo run
+```
+
+退出：托盘菜单的 `退出`（会先保存桌宠位置）。
 
 ## 配置
 
-`~/.config/yuluo-client/config.toml`：
+`~/.config/yuluo-client/config.toml`（也可以直接用托盘菜单的“配置”界面改）：
 
 ```toml
-# 每条消息 append 后多少秒自动移除；0 = 不自动移除
-message_auto_remove = 60
-
 [connection]
 url = "ws://127.0.0.1:5172/api/ws"
+auto_reconnect = true
 
 [pet]
 enabled = true
-pinned_instance = "linghe"   # inst 名，路径为 ["inst", "linghe"]
-passive_opacity = 0.55
+pinned_instance = "linghe"   # 桌宠展示的实例，路径为 ["inst", "linghe"]
+passive_opacity = 0.2        # clamp 到 0.2–1.0（默认值 0 加载时同样被抬到 0.2）
 auto_passive_secs = 15       # 0 = 不自动回被动
 width = 380
 height = 560
 margin = 16
 max_lines = 500
 click_through = true
+show_in_taskbar = false      # 已解析，暂未使用
 monitor = "primary"
+message_auto_remove = 60     # 每条消息多少秒后自动移除；0 = 不移除
 ```
 
-窗口位置保存在同目录的 `window-state.toml`。
+所有字段都有默认值，文件里缺字段不会报错；配置界面保存时会写全所有字段。
+窗口位置保存在同目录的 `window-state.toml`。配置里窗口/桌宠相关的改动需要重启进程生效。

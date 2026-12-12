@@ -5,13 +5,13 @@ use std::rc::{Rc, Weak};
 
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString, Timer, VecModel};
 
-use crate::client::protocol::{InstanceData, InstanceMessage, path_key};
 use crate::client::ClientHandle;
+use crate::client::protocol::{InstanceData, InstanceMessage, path_key};
 use crate::config::{Config, WindowState};
 use crate::{ConversationLine, InstanceWindow};
 
 use super::x11::X11;
-use super::{InstanceEvent, InstanceView, hotkey, placement};
+use super::{InstanceEvent, InstanceView, Shell, hotkey, placement};
 
 impl InstanceView {
     pub fn new(
@@ -19,8 +19,13 @@ impl InstanceView {
         window_state: WindowState,
         client: ClientHandle,
         runtime: tokio::runtime::Handle,
+        shell: Shell,
     ) -> Result<Rc<Self>, slint::PlatformError> {
-        let path = vec!["inst".to_string(), config.pet.pinned_instance.clone()];
+        let (instance, pet_shell) = match &shell {
+            Shell::Pet => (config.pet.pinned_instance.clone(), true),
+            Shell::Window { instance } => (instance.clone(), false),
+        };
+        let path = vec!["inst".to_string(), instance.clone()];
         let path_key = path_key(&path);
         let bus = client.attach(path);
 
@@ -68,7 +73,6 @@ impl InstanceView {
         let x11 = X11::connect();
         let compositing = x11.as_ref().map(X11::compositing).unwrap_or(true);
 
-        let pet_shell = config.pet.enabled;
         let lines = Rc::new(VecModel::from(Vec::<ConversationLine>::new()));
         ui.set_pet(pet_shell);
         ui.set_active(!pet_shell);
@@ -80,11 +84,10 @@ impl InstanceView {
         ui.set_status_message(SharedString::from(""));
         ui.set_error_text(SharedString::from(""));
         ui.set_draft(SharedString::from(""));
-        ui.set_title_text(SharedString::from(if pet_shell {
-            format!("inst@{path_key} - pet_shell")
-        } else {
-            format!("inst@{path_key}")
-        }));
+        ui.set_title_text(SharedString::from(format!(
+            "inst@{instance}{}",
+            if pet_shell { " - pet_shell" } else { "" }
+        )));
 
         let (width, height) = if pet_shell {
             (config.pet.width as f32, config.pet.height as f32)
@@ -116,7 +119,9 @@ impl InstanceView {
         Ok(Rc::new(Self {
             ui,
             config,
+            instance,
             pet_shell,
+            close_hook: RefCell::new(None),
             bus,
             events: RefCell::new(events_rx),
             events_tx,
@@ -156,14 +161,15 @@ impl InstanceView {
             *self.hotkey.borrow_mut() = hotkey;
         }
 
+        // 桌宠壳关闭 = 隐藏（托盘还在）；普通窗口壳关闭 = 先从注册表摘掉，
+        // 再在本轮事件之后 Drop 自己（回调栈还在组件内部，不能直接 Drop）。
         let pet_shell = self.pet_shell;
+        let weak = self.self_weak.borrow().clone();
         self.ui.window().on_close_requested(move || {
-            if pet_shell {
-                slint::CloseRequestResponse::HideWindow
-            } else {
-                let _ = slint::quit_event_loop();
-                slint::CloseRequestResponse::HideWindow
+            if !pet_shell && let Some(view) = weak.upgrade() {
+                view.invoke_close_hook();
             }
+            slint::CloseRequestResponse::HideWindow
         });
         self.start_pump_timer();
         if let Err(err) = self.ui.show() {
@@ -171,7 +177,10 @@ impl InstanceView {
         }
 
         if !self.pet_shell {
-            eprintln!("pet 已关闭，Instance 以普通窗口启动");
+            eprintln!(
+                "Instance 以普通窗口启动（{instance}）",
+                instance = self.instance
+            );
             self.apply_hit_test();
             return;
         }
@@ -191,10 +200,6 @@ impl InstanceView {
             eprintln!("全局快捷键不可用，窗口以激活态启动（Esc/自动收起已禁用）");
             self.activate();
         }
-    }
-
-    pub fn run(self: &Rc<Self>) -> Result<(), slint::PlatformError> {
-        self.ui.run()
     }
 
     pub fn save_now(&self) {

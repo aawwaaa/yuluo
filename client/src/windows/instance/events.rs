@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::Value;
 use slint::{Model, SharedString, TimerMode};
 
-use crate::client::protocol::{InstanceData, InstanceMessage};
 use crate::InstanceRole;
+use crate::client::protocol::{InstanceData, InstanceMessage};
 
 use super::{InstanceEvent, InstanceView, model};
 

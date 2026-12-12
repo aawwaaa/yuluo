@@ -164,7 +164,7 @@ Rust 转换在 `src/windows/instance/model.rs`：
 
 实现：`src/windows/instance/expiry.rs` + `ui/instance/message-row.slint`。
 
-- 开关：顶层配置 `message_auto_remove`（默认 `60` 秒；`0` = 不移除），启动时读取一次。
+- 开关：`[pet]` 的 `message_auto_remove`（默认 `60` 秒；`0` = 不移除），启动时读取一次。
 - 每条消息 append 时写入 `deadline`；时钟是进程启动后的单调毫秒（`InstanceView::epoch`，i32，约 24.8 天环绕一次，比较用 wrapping 差值）。
 - 33ms 的 `pump` 每帧调用 `expire_lines()`：
   1. 到期的行先置 `leaving = true`，并把 `deadline` 改成 `now + 240ms`；

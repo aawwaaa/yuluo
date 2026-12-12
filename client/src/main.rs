@@ -1,14 +1,17 @@
 // Avoid an extra console window on Windows release builds; ignored on Linux.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
 mod client;
 mod config;
+mod icon;
+mod tray;
 mod windows;
 
 slint::include_modules!();
 
+use app::App;
 use config::{Config, WindowState};
-use windows::InstanceView;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut event_loop_builder = slint::winit_030::winit::event_loop::EventLoop::<
@@ -33,10 +36,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     let client = client::spawn(runtime.handle(), config.connection.url.clone());
 
-    let view = InstanceView::new(config, state, client, runtime.handle().clone())?;
-    view.start();
-    view.run()?;
-    view.save_now();
+    let app = App::new(config, state, client, runtime.handle().clone())?;
+    app.start()?;
+
+    // 可见的托盘会撑住事件循环；关掉最后一个窗口不会退出进程
+    // （退出走托盘菜单的“退出”）。
+    slint::run_event_loop()?;
+    app.shutdown();
 
     Ok(())
 }

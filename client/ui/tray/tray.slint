@@ -1,0 +1,52 @@
+// 托盘图标 + 原生菜单。
+//
+// 菜单由桌面环境渲染（KDE 下左键/右键都弹这一份），所以这里用 Slint 的
+// 声明式 Menu 描述，条目随 instances 模型自动重建。左键若被宿主转成
+// Activate，`clicked` 会转发给 Rust 去激活桌宠（见 src/tray/mod.rs）。
+
+export component AppTray inherits SystemTrayIcon {
+    in property <[string]> instances;
+    // SystemTrayIcon 的 icon/clicked 不在生成代码的公开 API 里，
+    // 这里用自定义属性/回调做个转发桥。
+    in property <image> tray-icon;
+
+    callback activate-requested();
+    callback open-instance(string);
+    callback open-config();
+    callback quit();
+
+    icon: root.tray-icon;
+    clicked => { root.activate-requested(); }
+
+    tooltip: "yuluo client";
+    title: "yuluo client";
+
+    Menu {
+        Menu {
+            title: "实例";
+            enabled: root.instances.length > 0;
+
+            for name in root.instances : MenuItem {
+                title: name;
+                activated => { root.open-instance(name); }
+            }
+
+            if root.instances.length == 0 : MenuItem {
+                title: "（无实例）";
+                enabled: false;
+            }
+        }
+
+        MenuItem {
+            title: "配置";
+            activated => { root.open-config(); }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: "退出";
+            activated => { root.quit(); }
+        }
+    }
+}

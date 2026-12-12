@@ -123,7 +123,7 @@
 
 步骤见 [configuration.md](configuration.md) 的第 7 节。额外注意：
 
-- 字段默认值要写进 `Default`；顶层字段（如 `message_auto_remove`）要加到手写的 `Config::default()`；
+- 字段默认值要写进 `Default`；顶层字段要加到手写的 `Config::default()`；
 - 只有确认被读取才标记为“生效”；只解析未使用要在文档里写清楚（参考 `show_in_taskbar`、`auto_reconnect`）；
 - 同步 README 示例。
 
@@ -148,16 +148,18 @@
 - 失败只日志；
 - 同步 [known-limitations.md](known-limitations.md) 与配置文档。
 
-### 2.15 新增托盘/单实例/退出入口
+### 2.15 托盘 / 多窗口 / 退出入口
 
-当前 pet 壳没有退出入口（只能 Ctrl+C/kill）。若要加托盘：
+托盘已实现（`src/tray/` + `ui/tray/tray.slint`）：
 
-- 新增 integration 模块（ksni 或其它 StatusNotifier 实现）；
-- 托盘菜单的“激活对话”应复用 `activation.rs::toggle()`；需要把命令安全地投递到 UI 线程；
-- “退出”应保存状态后 `quit_event_loop`；
-- pet 的 close 行为可继续保持隐藏，或改成按配置退出。
+- 用 Slint 1.19 的 `SystemTrayIcon`（启用 `slint` 的 `system-tray` feature，Linux 下是 ksni/StatusNotifierItem），图标由 `icon.rs` 用 resvg 渲染 `icon.svg`；
+- 菜单是声明式 `Menu`，`实例` 子菜单用 `for name in instances` 绑定 `VecModel<SharedString>`，模型更新后原生菜单自动重建；
+- 菜单回调在 `App::create_tray` 里接线：`open_instance` / `open_config` / `quit`；
+- `App::open_instance` 复用同一实例的窗口（`show_and_focus`），配置窗口同理；
+- “退出”走 `App::quit()`：保存桌宠 offset → `client.close()` → `quit_event_loop`。
 
-单实例（`single-instance`）会与“一个 WS 客户端”约束相关，需在 main 启动早期处理。
+要新增托盘条目：改 `ui/tray/tray.slint` 的 `Menu`，加 callback，再在 `App::create_tray` 里接线。
+单实例（`single-instance`）仍未实现，会与“一个 WS 客户端”约束相关，需在 main 启动早期处理。
 
 ### 2.16 Wayland 支持
 
@@ -172,7 +174,7 @@
 
 ### 2.17 改消息自动移除与淡出
 
-- 开关与秒数：`Config::message_auto_remove`（顶层，默认 60，`0` = 关闭，clamp ≤ 86400）。
+- 开关与秒数：`Config::pet.message_auto_remove`（默认 60，`0` = 关闭，clamp ≤ 86400）。
 - 计时：`expiry.rs::new_deadline()` 在 append 时写入 `ConversationLine.deadline`；`expire_lines()` 由 33ms `pump` 每帧调用。
 - 淡出：`ui/instance/message-row.slint` 的 `content`（`y`/`opacity` + `animate 220ms`）；到点先置 `leaving = true`，240ms 后在 Rust 侧删行。
 - 删行后补角色标签：`expiry.rs::fix_show_role(index)`，同时服务 `max_lines` 裁剪。
@@ -223,6 +225,9 @@
 - [ ] 发送失败仍恢复草稿
 - [ ] 消息自动移除（`message_auto_remove`）与淡出动画时长一致
 - [ ] 位置持久化没有被破坏
+- [ ] 托盘菜单（实例/配置/退出）仍能工作
+- [ ] 关闭普通窗口后能从托盘重新打开
+- [ ] 配置界面保存后 `config.toml` 完整、非法值有提示
 - [ ] README / docs 已同步
 - [ ] 没有提交调试日志、临时 stub、截图
 
@@ -234,6 +239,7 @@
 | 消息列表/自动移除 | `instance-window.md`（§5/§5.1）、`configuration.md`、`known-limitations.md` |
 | WS/协议/重连 | `transport.md`、`instance-protocol.md` |
 | 配置/状态文件 | `configuration.md`、README |
+| 托盘/窗口注册表 | `overview.md`、`known-limitations.md` |
 | X11/热键/位置 | `x11-and-placement.md` |
 | 构建/命令/调试 | `development.md` |
 | 文件结构/线程模型 | `overview.md`、`docs/README.md` |

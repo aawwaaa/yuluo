@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="YuLuo Client 图标">
+  <defs>
+    <!-- 背景渐变 -->
+    <radialGradient id="bgGradient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1E293B" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </radialGradient>
+    <!-- 科技感外环渐变 -->
+    <linearGradient id="ringGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <!-- 中心字母发光渐变 -->
+    <linearGradient id="yGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#BAE6FD" />
+    </linearGradient>
+  </defs>
+
+  <!-- 圆形底板 -->
+  <circle cx="50" cy="50" r="48" fill="url(#bgGradient)" />
+
+  <!-- 外围科技感边框 -->
+  <circle cx="50" cy="50" r="44" fill="none" stroke="url(#ringGradient)" stroke-width="4" />
+
+  <!-- 内圈虚线装饰（增强 AI 与科技感） -->
+  <circle cx="50" cy="50" r="34" fill="none" stroke="#38BDF8" stroke-width="2" stroke-dasharray="6 8" opacity="0.4" />
+
+  <!-- 中央“Y”字母造型 -->
+  <g stroke="url(#yGradient)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- 左臂 -->
+    <path d="M 28 30 Q 40 45 50 55" />
+    <!-- 右臂 -->
+    <path d="M 72 30 Q 60 45 50 55" />
+    <!-- 垂直下笔 -->
+    <path d="M 50 55 L 50 72" />
+  </g>
+
+  <!-- AI 节点装饰（代表客户端属性） -->
+  <g fill="#38BDF8">
+    <circle cx="28" cy="30" r="5" />
+    <circle cx="72" cy="30" r="5" />
+    <circle cx="50" cy="72" r="5" />
+  </g>
+</svg>
