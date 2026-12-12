@@ -6,7 +6,7 @@
 
 - `src/client/connection.rs`：tokio 任务、WS、重连、心跳、`ClientHandle`、`ClientBus`
 - `src/client/protocol.rs`：`ClientMessage`、`ServerMessage`、`InstanceData` 等
-- `src/windows/instance/mod.rs`：消费 `InstanceEvent` 的 UI 控制器
+- `src/windows/instance/mod.rs` + `events.rs`：消费 `InstanceEvent` 的 UI 控制器（结构体在 `mod.rs`，drain/处理在 `events.rs`）
 - `src/main.rs`：创建 runtime 与 client 任务
 
 ## 1. 线程与通道
@@ -21,7 +21,7 @@ ClientHandle::attach / ClientBus::detach/invoke
                                                 │  std::sync::mpsc::Sender<InstanceEvent>
    ┌────────────────────────────────────────────┘
    ▼  std::sync::mpsc::Receiver<InstanceEvent>
-33ms Slint Timer 轮询 → InstanceView::handle_instance_event
+33ms Slint Timer 轮询 → events.rs::handle_instance_event
 ```
 
 - **命令通道**：tokio `unbounded_channel<Command>`；UI 线程不阻塞。
@@ -84,7 +84,7 @@ bus.invoke_tagged("message", args, "send")          // 失败时额外触发 on_
   - 成功 → `Ok(data)` 交给 `InvokeFuture`；
   - 失败 → `Err(message)` 交给 `InvokeFuture`，带 tag 时同时触发 `on_invoke_error`；
   - 未知 id（没有 pending）忽略。
-- `InstanceView::on_send` 用 `runtime.spawn` await `InvokeFuture`，失败时投递 `InstanceEvent::SendError`。
+- `events.rs::on_send` 用 `runtime.spawn` await `InvokeFuture`，失败时投递 `InstanceEvent::SendError`。
 
 ### 失败路径
 
@@ -155,14 +155,15 @@ UI 日志/错误可能看到以下来源：
 | `Connected` | — | 打印“已连接实例服务” |
 | `Disconnected(String)` | 原因 | 打印“实例服务断开：...” |
 | `Data(InstanceData)` | 解析后的数据 | 更新 running 与状态栏；解析失败保留旧值 |
-| `Message(InstanceMessage)` | 一条消息 | 追加到 `VecModel<ConversationLine>` |
+| `Message(InstanceMessage)` | 一条消息 | 追加到 `VecModel<ConversationLine>`（同时写入到期 `deadline`） |
 | `SendError(String)` | invoke 失败原因 | 草稿为空时恢复 `last_sent`，显示 3 秒错误 |
 
-pump 逻辑（`InstanceView::pump`，33ms）：
+pump 逻辑（`events.rs::pump`，33ms）：
 
 1. 排空 `InstanceEvent`；
-2. 执行待定贴底重试；
-3. 执行窗口属性重试（hittest）。
+2. 调用 `expiry::expire_lines()`：到期的消息先淡出、动画后删行；
+3. 执行待定贴底重试；
+4. 执行窗口属性重试（hittest）。
 
 全局热键不再经过 pump：X11 走 `set_event_handler`，KDE Wayland 走 KGlobalAccel；两者都经 Slint 事件循环投递到 UI 线程，见 [x11-and-placement.md §8](x11-and-placement.md#8-全局快捷键)。
 
@@ -171,7 +172,7 @@ pump 逻辑（`InstanceView::pump`，33ms）：
 ### 新增一个事件处理
 
 1. 确认服务端事件名与参数形状。
-2. 在 `InstanceView::new` 里用 `bus.on("事件名", ...)` 注册监听，解析参数后投递新的 `InstanceEvent`，再在 `handle_instance_event` 里处理。
+2. 在 `lifecycle.rs::new` 里用 `bus.on("事件名", ...)` 注册监听，解析参数后投递新的 `InstanceEvent`，再在 `events.rs::handle_instance_event` 里处理。
 3. 若事件属于其它 path，需要为该 path 再 attach 一个 Bus；当前 `InstanceView` 只 attach 一个 path。
 4. 更新 [instance-protocol.md](../reference/instance-protocol.md) 与 [instance-window.md](instance-window.md)。
 

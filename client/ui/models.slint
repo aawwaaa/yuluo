@@ -5,4 +5,7 @@ export struct ConversationLine {
     label: string,
     content: string,
     show-role: bool,
+    // 自动移除：本地单调时钟毫秒值。未淡出时是开始淡出的时刻，淡出中是移除时刻；0 表示永不移除。
+    deadline: int,
+    leaving: bool,
 }

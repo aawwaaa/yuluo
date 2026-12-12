@@ -5,7 +5,7 @@
 ## 1. 改动前
 
 - 先读 [overview.md](overview.md) 的线程模型：任何跨线程改动都先确认不会碰 Slint 组件。
-- 先确认当前工作树：`git status`。文档最后核对时存在两处已提交后的 UI 调整（发送按钮被注释、user 气泡文字色），见 [known-limitations.md](known-limitations.md)。
+- 先确认当前工作树：`git status`。文档最后核对时工作树里有未提交的模块拆分（`windows/instance/` 多文件）、消息自动移除，以及两处 UI 调整（发送按钮被注释、user 气泡文字色），见 [known-limitations.md](known-limitations.md)。
 - 改动后至少跑 `cargo check`、`cargo build`、`cargo clippy`、`cargo fmt --check`；UI 改动按 [development.md](development.md#7-手工验收清单) 手工验收。
 
 ## 2. 常见任务
@@ -19,16 +19,16 @@
 
 ### 2.2 修改全局快捷键
 
-- 入口：`src/windows/instance/mod.rs::setup_hotkey()`。两套后端：
+- 入口：`src/windows/instance/hotkey.rs::Hotkey::setup()`（由 `lifecycle.rs::start` 调用）。两套后端：
   - KDE Wayland：`src/windows/instance/hotkey.rs`（KGlobalAccel）。
-  - X11 / 其它桌面：`install_hotkey_handler()` + `global-hotkey` 的 XGrabKey。
+  - X11 / 其它桌面：`install_x11_handler()` + `global-hotkey` 的 XGrabKey。
 - 默认键：X11 是 `HotKey::new(Some(Modifiers::SUPER), Code::KeyM)`；KGlobalAccel 是 `0x1000004D`（Meta+M），组件固定为 `yuluo/toggle_pet`。
 - KDE Wayland：
   - `setShortcut(..., SetPresent)`；首次使用 Super+M，之后 autoload `~/.config/kglobalshortcutsrc` 的 `[yuluo] toggle_pet`，用户可在系统设置里改键。
   - 后台线程监听 `globalShortcutPressed`，经 `slint::invoke_from_event_loop` 触发 `hotkey-toggle`。
   - 正常 Drop 与 SIGINT/SIGTERM/SIGHUP 会 `setInactive`；SIGKILL 不清理，重启应用或手动清理。
   - 调试：`busctl --user call org.kde.kglobalaccel /component/yuluo org.kde.kglobalaccel.Component isActive`；`busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcut as 4 yuluo toggle_pet Yuluo '切换桌宠'`。
-- X11：事件走 `GlobalHotKeyEvent::set_event_handler`，回调在 `global-hotkey` 的 X11 线程执行，必须经 `Weak<InstanceWindow>::upgrade_in_event_loop` 回 UI 线程，再触发 Slint 的 `hotkey-toggle`（`register_callbacks` 里接到 `toggle()`）。
+- X11：事件走 `GlobalHotKeyEvent::set_event_handler`，回调在 `global-hotkey` 的 X11 线程执行，必须经 `Weak<InstanceWindow>::upgrade_in_event_loop` 回 UI 线程，再触发 Slint 的 `hotkey-toggle`（`callbacks.rs::register_callbacks` 里接到 `activation.rs::toggle()`）。
 - X11 的 `set_event_handler` 是进程级且只能生效一次；调用后 `GlobalHotKeyEvent::receiver()` 不再收到事件。以后若要多实例/多热键，改为按 `event.id` 路由。
 - 改动时要同步：
   - 启动日志“Instance 桌宠已启动；Super+M 激活/收起对话”；
@@ -55,7 +55,7 @@
 - 角色标签、气泡、info：`ui/instance/message-row.slint`。
 - 状态栏：`ui/instance/status-bar.slint`。
 - 输入框：`ui/instance/composer.slint`。
-- 角色分组（什么时候显示标签）在 `InstanceView::append_message`，不在 Slint 文件里。
+- 角色分组（什么时候显示标签）在 `events.rs::append_message` 与 `expiry.rs::fix_show_role`，不在 Slint 文件里。
 
 当前 user 气泡文字色是 `Theme.text`；若要与 frontend 对齐，改成 `Theme.text-inverse`（frontend 用 `--color-text-inverse`）。
 
@@ -76,8 +76,8 @@
 - at-bottom 阈值：`ui/instance/conversation.slint` 的 `< 50px`。
 - 贴底函数：同文件的 `scroll-to-bottom()`。
 - 用户滚动上报：`flicked => { activity; scroll-position(at-bottom) }`。
-- Rust 的 `stick_to_bottom` 和 3 次重试：`InstanceView::append_message/on_send/pump`。
-- 行数上限：`pet.max_lines`；裁剪与首行 show-role 修正在 `append_message`。
+- Rust 的 `stick_to_bottom` 和 3 次重试：`events.rs::append_message/on_send/pump`，以及 `expiry.rs::expire_lines`（到期删行后也会安排贴底）。
+- 行数上限：`pet.max_lines`；裁剪与首行 show-role 修正在 `append_message`/`fix_show_role`。
 - 若未来换 `ListView`：需要重做贴底（`ensure-row-visible`）并重新验证“用户上滚不打扰”。
 
 ### 2.7 新增/修改状态栏字段
@@ -93,13 +93,13 @@
 1. `ui/models.slint` 的 `InstanceRole` 增加变体（或确认 unknown 走 `Other`）。
 2. `src/windows/instance/model.rs::role_for` 增加映射。
 3. `ui/instance/message-row.slint` 增加对应的对齐/颜色/是否显示标签。
-4. 检查 `append_message` 的 `show_role` 规则是否仍成立（info 不显示标签）。
+4. 检查 `events.rs::append_message` 与 `expiry.rs::fix_show_role` 的规则是否仍成立（info 不显示标签）。
 5. 更新 [instance-protocol.md](../reference/instance-protocol.md) 的角色表。
 
 ### 2.9 新增 data 字段
 
 1. `src/client/protocol.rs::InstanceData` 加字段（保持 `rename_all = "camelCase"`）。
-2. 在 `InstanceView::apply_data` 消费；如果只存不用，记得在文档里注明。
+2. 在 `events.rs::apply_data` 消费；如果只存不用，记得在文档里注明。
 3. 如果需要在 UI 显示：`instance-window.slint` 加属性/回调和布局。
 4. 更新协议参考文档与前端契约（`protocol/base.ts` 是共同来源）。
 5. 反序列化失败策略是“整条 data 失败 → 保留旧值”，新增必填字段要谨慎；优先 `#[serde(default)]`。
@@ -107,13 +107,13 @@
 ### 2.10 新增事件
 
 - 事件在 wire 上是通用的 `ServerMessage::Event { path, event, args }`，不需要改 `ServerMessage`。
-- 在 `InstanceView::new` 里用 `bus.on("事件名", ...)` 注册监听，解析参数后投递新的 `InstanceEvent`，再在 `handle_instance_event` 里处理。
+- 在 `lifecycle.rs::new` 里用 `bus.on("事件名", ...)` 注册监听，解析参数后投递新的 `InstanceEvent`，再在 `events.rs::handle_instance_event` 里处理。
 - 当前只监听 `"message"`；新增时注意参数解析失败日志与 UI 线程边界。
 - 如果事件属于其它 path/窗口，为它 attach 一个新的 `ClientBus`（见 transport 与 client-api）。
 
 ### 2.11 新增 invoke
 
-直接用 `bus.invoke("method", args)`，在 tokio runtime 上 await `InvokeFuture`：成功得到 `Value`，失败得到 `Err(String)`。
+直接用 `bus.invoke("method", args)`，在 tokio runtime 上 await `InvokeFuture`：成功得到 `Value`，失败得到 `Err(String)`。参考实现：`events.rs::on_send`。
 
 - 需要 UI 提示时，把结果包成新的 `InstanceEvent` 投递回 UI（不要从 tokio 直接碰 Slint）；
 - 只关心失败提示时，用 `invoke_tagged` + `on_invoke_error`；
@@ -123,7 +123,7 @@
 
 步骤见 [configuration.md](configuration.md) 的第 7 节。额外注意：
 
-- 字段默认值要写进 `Default`；
+- 字段默认值要写进 `Default`；顶层字段（如 `message_auto_remove`）要加到手写的 `Config::default()`；
 - 只有确认被读取才标记为“生效”；只解析未使用要在文档里写清楚（参考 `show_in_taskbar`、`auto_reconnect`）；
 - 同步 README 示例。
 
@@ -141,7 +141,7 @@
 
 ### 2.14 新增通知
 
-当前没有 `notify-rust` 依赖。触发点应在 `InstanceView::append_message` 或 `handle_instance_event`：
+当前没有 `notify-rust` 依赖。触发点应在 `events.rs::append_message` 或 `handle_instance_event`：
 
 - 条件：`role == "instance"`、当前 passive 或窗口隐藏、通知开关（需新增配置）；
 - 投递放到独立线程/`spawn_blocking`，不阻塞 UI；
@@ -153,7 +153,7 @@
 当前 pet 壳没有退出入口（只能 Ctrl+C/kill）。若要加托盘：
 
 - 新增 integration 模块（ksni 或其它 StatusNotifier 实现）；
-- 托盘菜单的“激活对话”应复用 `toggle()`；需要把命令安全地投递到 UI 线程；
+- 托盘菜单的“激活对话”应复用 `activation.rs::toggle()`；需要把命令安全地投递到 UI 线程；
 - “退出”应保存状态后 `quit_event_loop`；
 - pet 的 close 行为可继续保持隐藏，或改成按配置退出。
 
@@ -170,6 +170,16 @@
 - 焦点 API 不同；
 - 这会是一次平台层重构，不建议只用条件编译打补丁。
 
+### 2.17 改消息自动移除与淡出
+
+- 开关与秒数：`Config::message_auto_remove`（顶层，默认 60，`0` = 关闭，clamp ≤ 86400）。
+- 计时：`expiry.rs::new_deadline()` 在 append 时写入 `ConversationLine.deadline`；`expire_lines()` 由 33ms `pump` 每帧调用。
+- 淡出：`ui/instance/message-row.slint` 的 `content`（`y`/`opacity` + `animate 220ms`）；到点先置 `leaving = true`，240ms 后在 Rust 侧删行。
+- 删行后补角色标签：`expiry.rs::fix_show_role(index)`，同时服务 `max_lines` 裁剪。
+- 想改停留时长只改配置；想改动画要同时改 `.slint` 的 220ms 与 `expiry::FADE_OUT_MS`（240ms），否则会在动画结束前/后删行。
+- 关掉自动移除：`message_auto_remove = 0`（`deadline` 写 0，`expire_lines` 直接跳过）。
+- 同步：[instance-window.md §5.1](instance-window.md#51-消息自动移除)、[configuration.md](configuration.md)、README。
+
 ## 3. 不变量
 
 改动前逐条确认：
@@ -182,10 +192,11 @@
 6. **配置默认值**：缺文件/缺字段必须能启动；解析失败整体回退默认，不是部分合并。
 7. **X11 可选**：x11rb 连接失败、winit window 未就绪、compositor 不存在都必须降级而不是 panic。
 8. **窗口尺寸**：不要在 `.slint` 里写死 `Window.width/height`，否则 `set_size` 无效。
-9. **模型裁剪**：追加/裁剪后要维护首行 `show-role`；`max_lines` 至少为 1（配置已 clamp 到 20）。
+9. **模型裁剪**：追加、`max_lines` 裁剪、到期删行后都要调用 `expiry.rs::fix_show_role` 维护标签；`max_lines` 至少为 1（配置已 clamp 到 20）。
 10. **Timer 生命周期**：重复使用的单次 Timer（auto-passive/error/save）要先 `stop()` 再 `start()`，避免多个回调叠加。
 11. **发送失败**：只在草稿为空时恢复 `last_sent`，不要覆盖用户新输入。
 12. **文档**：任何用户可见行为变化都要同步 `docs/` 与 README。
+13. **消息 deadline**：`ConversationLine.deadline` 用 `epoch` 单调毫秒 + wrapping 比较；0 表示永不移除；淡出动画时长与 `expiry::FADE_OUT_MS` 必须匹配，否则动画会被提前截断或留下空行。
 
 ## 4. 调试建议
 
@@ -210,6 +221,7 @@
 - [ ] 新增协议字段/事件同步了 reference 文档
 - [ ] passive/active、点击穿透、焦点恢复、自动回被动仍正常
 - [ ] 发送失败仍恢复草稿
+- [ ] 消息自动移除（`message_auto_remove`）与淡出动画时长一致
 - [ ] 位置持久化没有被破坏
 - [ ] README / docs 已同步
 - [ ] 没有提交调试日志、临时 stub、截图
@@ -219,6 +231,7 @@
 | 改了 | 同步更新 |
 | --- | --- |
 | 窗口状态机/交互 | `instance-window.md`、`known-limitations.md` |
+| 消息列表/自动移除 | `instance-window.md`（§5/§5.1）、`configuration.md`、`known-limitations.md` |
 | WS/协议/重连 | `transport.md`、`instance-protocol.md` |
 | 配置/状态文件 | `configuration.md`、README |
 | X11/热键/位置 | `x11-and-placement.md` |

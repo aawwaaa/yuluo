@@ -7,25 +7,28 @@
 - Instance 窗口 pet/normal 两种壳；
 - WS 连接、`ClientBus`（attach/detach、引用计数、data/事件/invoke/func）、data/message 事件、重连、心跳；
 - 消息模型/角色分组/气泡/info/自动贴底/裁剪；
+- 消息到期自动移除：`message_auto_remove`（默认 60s，`0` 关闭）到期向上淡出并删除；
 - 被动/激活状态机、全局热键、Esc、15s 自动回被动；
 - X11 贴角、跨桌面（`_NET_WM_DESKTOP`）、鼠标穿透、焦点恢复、合成器检测降级；
 - 配置与窗口 offset 持久化；
 - 用 stub 和真实窗口做过手工验证（见 development.md）。
 
-## 2. 当前工作树备注（2026-12-06）
+## 2. 当前工作树备注（2026-12-12）
 
-提交 `127a989 client: instance` 之后，工作树里有两处未提交的 UI 调整：
+提交 `127a989 client: instance` 之后，工作树里有这些未提交改动：
 
-1. `client/ui/instance/composer.slint` 的 `send-button` 整块被注释：
+1. `client/src/windows/instance/` 按职能拆成多个文件：`mod.rs` 只留 `InstanceView` 结构体/字段与 `InstanceEvent`，实现在 `lifecycle.rs`、`callbacks.rs`、`window.rs`、`events.rs`、`expiry.rs`、`activation.rs`。拆分只搬家，行为不变；文档里的文件路径已按新结构更新。
+2. 新增消息自动移除：顶层配置 `message_auto_remove`（默认 60s，`0` 关闭），到期向上淡出后删除；`ConversationLine` 因此多了 `deadline`/`leaving`，见 [instance-window.md §5.1](instance-window.md#51-消息自动移除)。
+3. `client/ui/instance/composer.slint` 的 `send-button` 整块被注释：
    - UI 上没有“发送”按钮，只能按 Enter 发送；
    - 回调与 Rust 逻辑仍然存在，恢复方法见 [maintenance.md](maintenance.md#25-恢复发送按钮)；
    - `client/README.md` 仍写着“发送按钮”，与当前 UI 不一致。
-2. `client/ui/instance/message-row.slint` 的 user 气泡文字色从 `Theme.text-inverse` 改为 `Theme.text`：
+4. `client/ui/instance/message-row.slint` 的 user 气泡文字色从 `Theme.text-inverse` 改为 `Theme.text`：
    - 当前是浅色字配主色渐变背景；
    - frontend 的 `.role-user .bubble` 用的是 `--color-text-inverse`（深色字）；
    - 若要求与 frontend 完全一致，需要改回去。
 
-文档按这两处实际状态描述。提交代码前请决定保留/恢复，并同步 README 与本文。
+文档按这些实际状态描述。提交代码前请决定 UI 问题保留/恢复，并同步 README 与本文。
 
 ## 3. 功能缺口
 
@@ -51,19 +54,20 @@
 | --- | --- | --- |
 | 单 path UI | `InstanceView` 只 attach 一个 path | 多窗口/多实例需要各自的 controller；`ClientBus` 本身已支持多 path |
 | path_key 用逗号拼接 | `protocol::path_key` | 路径元素含逗号会冲突；frontend 用 JSON |
-| 33ms 轮询 | `InstanceView::start_timers/pump` | 消息最多延迟 33ms；空闲也在跑 Timer |
+| 33ms 轮询 | `events.rs::start_pump_timer/pump` | 消息最多延迟 33ms；空闲也在跑 Timer；每 tick 还会线性遍历 `lines` 检查到期 |
 | 无虚拟化 | `Conversation` 的 `Flickable` | 行数大时布局成本线性增长；靠 `max_lines` 限制 |
 | 无自动化测试 | 全仓库 | 手工验收为主 |
 | 无日志框架 | 全仓库 `eprintln!` | 没有级别/目标/结构化字段 |
 | 配置只读一次 | `Config::load` | 没有热重载 |
 | 无配置部分合并 | 解析失败回退全部默认 | 一个拼写错误会丢掉其他有效字段 |
 | 无 TLS/鉴权 | `tokio-tungstenite` 默认 | 只支持 `ws://`，没有 header/token 注入 |
-| 无历史/重放 | `append_message` 只追加进程内模型 | 重连/重启看不到旧消息 |
+| 无历史/重放 | `events.rs::append_message` 只追加进程内模型 | 重连/重启看不到旧消息；到期即删，也没有“撤回/恢复” |
 | 无消息 markdown | `TextInput`/Text 纯文本 | 链接、代码块不渲染 |
 | 无附件/图片 | 协议 `message` 只有 role/content | 与 Instance 协议一致 |
 | 无最小/最大尺寸约束 | 窗口 `set_size` 后交给 WM | normal 可能被缩得很小 |
 | `meta`/`agent` 未使用 | `InstanceData` | 为 Detail 预留 |
 | 无 monitor 热插拔监听 | 只在 Resized/ScaleFactorChanged 重算 | 拔插显示器后可能位置不对，重启最稳 |
+| 淡出时长两处常量 | `expiry.rs` + `ui/instance/message-row.slint` | 220ms 动画与 240ms 删除阈值靠手工保持一致；改一处忘另一处会截断动画或留下空行 |
 | 无字体打包 | `ui/theme.slint` | 等宽标签依赖系统字体 |
 | 无无障碍适配 | Slint 组件 | 未设置 accessible 角色/文本 |
 
@@ -86,7 +90,7 @@
 
 - pet 启动后默认 passive；没有鼠标交互入口，必须用 `Super+M` 激活。KDE Wayland 走 KGlobalAccel；其它 Wayland 仍可能把 `m` 透给焦点应用（见 §3）。如果热键注册失败，会直接 active 启动。
 - passive 时窗口仍显示且仍置顶；透明/穿透由 compositor/hittest 控制。
-- Esc 只在 active 且 hotkey_ok 时生效；输入法可能先消费 Esc。
+- Esc 只在 active 且 hotkey 可用时生效；输入法可能先消费 Esc。
 - 发送允许空字符串（与 frontend 一致）。
 - 发送失败只在草稿为空时恢复上次文本。
 - Detail 的错误提示 3 秒后自动消失。
@@ -95,6 +99,9 @@
 - 当前没有显式“退出应用”的 UI。
 - **隐藏与 active 不是独立状态**：WM close 只隐藏，不修改 active、不停止自动回被动 Timer；从 active 隐藏后按热键会 show + passivate，从 passive 隐藏后才会 show + activate。若要统一恢复策略，需要改 `on_close_requested/toggle`。
 - 任务栏 hint 未实现，桌宠可能出现在任务栏/alt-tab；跨桌面已通过 `_NET_WM_DESKTOP = 0xFFFFFFFF` 实现。
+- 消息在 `message_auto_remove` 秒后消失（默认 60s，`0` 关闭）；`max_lines` 裁剪是立即删除、不播淡出。
+- `deadline` 是进程启动后的单调毫秒（i32，约 24.8 天环绕一次）；重启/重连不会恢复旧消息计时，模型本来就是进程内的。
+- 淡出动画 220ms、删行阈值 240ms，肉眼上消息在“到点后约 0.24s”彻底消失。
 
 ## 7. 建议路线
 

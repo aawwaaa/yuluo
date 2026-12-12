@@ -27,6 +27,16 @@ XDG_CONFIG_HOME="$PWD/client/target/config" cargo run --manifest-path client/Car
 
 所有字段带 serde default；缺失字段使用默认值。未知字段被忽略。
 
+注意这是**容器级** `#[serde(default)]`：缺失字段从 `Config::default()` 取，而不是字段类型的默认值（否则 `message_auto_remove` 会变成 0）。新增字段必须写进 `Config::default()`。
+
+### 顶层
+
+| 字段 | 类型 | 默认值 | 当前行为 / 校验 |
+| --- | --- | --- | --- |
+| `message_auto_remove` | int（u64） | `60` | 每条消息 append 后多少秒自动移除；`0` = 不自动移除；clamp 0–86400；由 `src/windows/instance/expiry.rs` 消费，见 [instance-window.md §5.1](instance-window.md#51-消息自动移除) |
+
+顶层键必须写在第一个 `[table]` 之前，否则 TOML 会把它解析进该表（客户端按未知字段忽略，实际退回默认 60）。改完需要重启进程。
+
 ### `[connection]`
 
 | 字段 | 类型 | 默认值 | 当前行为 |
@@ -89,6 +99,9 @@ offset_y = 16
 ## 4. 默认配置示例
 
 ```toml
+# 每条消息 append 后多少秒自动移除；0 = 不自动移除
+message_auto_remove = 60
+
 [connection]
 url = "ws://127.0.0.1:5172/api/ws"
 auto_reconnect = true
@@ -148,8 +161,8 @@ offset_y = 80
 
 ## 7. 新增 / 修改配置项
 
-1. 在 `PetConfig`/`ConnectionConfig` 增加字段，带 `#[serde(default)]` 语义（结构体已有 `#[serde(default)]`，但字段仍需要合理默认类型）。
-2. 更新对应 `Default` 实现。
+1. 在 `Config`（顶层）、`PetConfig` 或 `ConnectionConfig` 增加字段；结构体已有容器级 `#[serde(default)]`，缺字段时取对应 `Default`。
+2. 更新对应 `Default` 实现；顶层字段要改手写的 `Config::default()`（`Config` 没有 `derive(Default)`）。
 3. 如果需要范围校验，加到 `Config::validate()`。
 4. 在 `InstanceView::new`/启动流程中读取并传给 Slint 属性或 Rust 状态。
 5. 更新本文表格与 `docs/client/known-limitations.md`（如果只是解析未实现，要明确标注）。

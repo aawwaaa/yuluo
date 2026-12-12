@@ -1,0 +1,18 @@
+[yuluo-client 的窗口设置: pet_shell]
+Description=yuluo-client 的窗口设置: pet_shell
+above=true
+aboverule=3
+clientmachine=localhost
+desktops=\\0
+desktopsrule=3
+skippager=true
+skippagerrule=3
+skipswitcher=true
+skipswitcherrule=3
+skiptaskbar=true
+skiptaskbarrule=3
+title=pet_shell
+titlematch=2
+types=1
+wmclass=yuluo-client
+wmclassmatch=1

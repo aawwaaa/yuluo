@@ -173,7 +173,7 @@ handler 的返回值作为 `result.data`，`Err(message)` 作为 `result.error`�
 
 - [ ] 先改 `protocol/`（前后端共享类型）。
 - [ ] 更新 `client/src/client/protocol.rs` 的 serde 字段（注意 camelCase/默认值）。
-- [ ] 更新 `InstanceView::apply_data` / `handle_instance_event` 的消费逻辑，以及 Bus 上的监听注册。
+- [ ] 更新 `events.rs::apply_data` / `handle_instance_event` 的消费逻辑，以及 `lifecycle.rs::new` 里的 Bus 监听注册。
 - [ ] 如果是新事件：更新本文、`transport.md`、`instance-window.md`。
 - [ ] 如果是新方法：用 `ClientBus::invoke` 调用，或在 Bus 上注册 handler（见 client-api.md）。
 - [ ] 用 stub 或真实服务端做一次手工收发（development.md 第 7 节）。

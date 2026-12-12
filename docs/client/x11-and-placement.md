@@ -8,7 +8,8 @@
 - `src/windows/instance/x11.rs`：x11rb 查询工作区/显示器/合成器/焦点
 - `src/windows/instance/placement.rs`：工作区与贴角计算
 - `src/windows/instance/pet.rs`：winit 窗口操作（hittest/focus/drag/window id）
-- `src/windows/instance/mod.rs`：把上述能力编排进状态机
+- `src/windows/instance/activation.rs`：状态机中的点击穿透/焦点编排
+- `src/windows/instance/window.rs`：winit 窗口事件、贴角刷新与位置持久化
 
 ## 1. 为什么强制 X11
 
@@ -79,7 +80,7 @@ Slint 1.19.1 的 winit 后端在 Linux 下创建窗口时使用 `with_transparen
 - X11 下 winit 通过 XShape 把窗口的 **input shape** 设为空/完整矩形。
 - passive 且 `pet.click_through = true` → `enabled = false`，鼠标事件落到下层窗口。
 - active 或 `click_through = false` 或 normal 壳 → `enabled = true`。
-- `with_winit_window` 在窗口尚未创建时返回 `None`，`set_hit_test` 返回 false；控制器把 `attr_retries` 设为 30，由 33ms pump 每 tick 重试一次（约 1 秒预算），成功则清零。
+- `with_winit_window` 在窗口尚未创建时返回 `None`，`set_hit_test` 返回 false；控制器把 `attr_retries` 设为 30，由 `events.rs::pump` 每 tick 重试一次（约 1 秒预算），成功则清零。
 - 失败不会崩溃，窗口保持可交互（降级）。
 
 **穿透只影响鼠标，不影响键盘。** 如果 passive 时窗口仍持有键盘焦点，用户在其他窗口打字会被桌宠吞掉。因此 passive 还会：
@@ -144,7 +145,7 @@ y = usable.y + usable.height - height - offset_y
 
 - `Window::set_size(LogicalSize)` / `set_position(LogicalPosition)` 由 Slint 按 scale factor 换算；
 - 初始定位在 `show()` 之前完成（Slint 会缓存到窗口属性）；
-- `Resized`、`ScaleFactorChanged` 会调用 `refresh_placement()` 重新计算并 clamps；
+- `Resized`、`ScaleFactorChanged` 会调用 `window.rs::refresh_placement()` 重新计算并 clamps；
 - X11 按全局 scale factor 处理；多显示器不同缩放未适配。
 
 ### 多显示器
@@ -156,7 +157,7 @@ y = usable.y + usable.height - height - offset_y
 ## 5. 位置持久化
 
 - 启动：`WindowState.pet.offset_x/offset_y` 存在则用，否则用 `pet.margin`。
-- `on_winit_window_event(WindowEvent::Moved)`：
+- `window.rs::on_winit_window_event` 收到 `WindowEvent::Moved`：
   - 仅 pet 处理；
   - 用当前 `work` 和 scale factor 把物理坐标换算成逻辑坐标；
   - `offset = work.right - (x + width)`、`work.bottom - (y + height)`；
@@ -165,7 +166,7 @@ y = usable.y + usable.height - height - offset_y
 - 保存文件是 `window-state.toml`，内容只有 `[pet] offset_x/offset_y`；normal 壳的几何不保存。
 - 写入采用“同目录临时文件 + rename”，避免半截 TOML。
 - offset 可能是负数（用户把窗口拖出工作区），保存时不做 clamp；下次启动由 `pet_position` clamp。
-- `refresh_placement()` 也会 `set_position`，这会触发 Moved；其计算出的 offset 与当前一致，因此不会造成漂移。
+- `window.rs::refresh_placement()` 也会 `set_position`，这会触发 Moved；其计算出的 offset 与当前一致，因此不会造成漂移。
 
 验证：
 
@@ -185,7 +186,7 @@ DISPLAY=:0 xwininfo -root -tree | grep 'inst@inst,linghe'
 
 ## 7. 焦点交接
 
-实现：`X11::focused_window` / `window_exists` / `set_input_focus` + `InstanceView`。
+实现：`X11::focused_window` / `window_exists` / `set_input_focus` + `activation.rs` 的 `activate/passivate`。
 
 - 启动时（`show()` 之前）记录当前输入焦点为 `prev_focus`。
 - activate 时读取当前焦点；如果不是本窗口则覆盖 `prev_focus`。
@@ -207,11 +208,11 @@ DISPLAY=:0 xwininfo -root -tree | grep 'inst@inst,linghe'
     - KWin 在合成器层消费按键，焦点 Wayland 应用收不到 `m`；这是这里不能用 XGrabKey 的原因。
     - 正常退出（Drop）以及 SIGINT/SIGTERM/SIGHUP 会 `setInactive` 释放抓取；SIGKILL 无法清理。
   - **X11 / 其它桌面**：`global-hotkey` 0.7 的 XGrabKey。
-    - `GlobalHotKeyManager` 保存在 `InstanceView.hotkey_manager`，不能 drop；注册成功后 `hotkey_ok = true`。
+    - `GlobalHotKeyManager` 由 `hotkey.rs::Hotkey` 持有，保存在 `InstanceView.hotkey`（`RefCell<Option<Hotkey>>`）里，不能 drop；注册成功后为 `Some(Hotkey)`。
     - 事件走 `GlobalHotKeyEvent::set_event_handler`，只处理 `HotKeyState::Pressed`；回调在 X11 线程，用 `Weak<InstanceWindow>::upgrade_in_event_loop` 回 UI 线程，再触发 `hotkey-toggle`（已 active 则 passive，否则 show+activate）。
     - `set_event_handler` 是进程级、只能生效一次；调用后 `GlobalHotKeyEvent::receiver()` 不再收到事件。
 - **为什么 KDE Wayland 不走 XGrabKey**：KWin 默认 `[Xwayland] XwaylandEavesdrops=Combinations`，会把带修饰键的组合复制给 XWayland（让 X11 全局快捷键能触发），同时仍发给焦点 Wayland 窗口；X11 grab 只能吞掉 XWayland 那一份，拦不住发给 Wayland 应用的 `m`。
-- 注册失败：记录日志并回退到 X11 后端；仍然失败则 `hotkey_ok = false`，窗口以 active 启动，Esc 和自动回被动都被禁用。
+- 注册失败：记录日志并回退到 X11 后端；仍然失败则 `hotkey = None`，窗口以 active 启动，Esc 和自动回被动都被禁用。
 - 当前没有 `config.toml` 配置项；KDE 下改键走系统设置（快捷键配置保留在 `kglobalshortcutsrc` 的 `[yuluo]` 段）。
 
 ## 9. 其它窗口行为

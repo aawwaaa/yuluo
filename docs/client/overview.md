@@ -19,7 +19,7 @@
 ┌───────────────────────────── UI 主线程 ─────────────────────────────┐
 │ Slint 事件循环 (winit X11)                                           │
 │  ├─ InstanceWindow（Slint 组件，见 ui/instance/）                     │
-│  ├─ InstanceView（Rust 控制器，见 windows/instance/mod.rs）          │
+│  ├─ InstanceView（Rust 控制器，见 windows/instance/）                │
 │  ├─ slint::Timer × 4：pump / auto-passive / error / save             │
 │  ├─ GlobalHotKeyManager（X11）/ KGlobalAccel（KDE Wayland）     │
 │  └─ x11rb 连接（工作区/显示器/焦点/合成器）                           │
@@ -84,7 +84,14 @@ client/
    └─ windows/
       ├─ mod.rs                   # 只导出 InstanceView
       └─ instance/
-         ├─ mod.rs                # InstanceView：回调、定时器、状态机、数据应用
+         ├─ mod.rs                # InstanceView 结构体/字段、InstanceEvent、模块装配
+         ├─ lifecycle.rs          # new/start/run/save_now：订阅、建窗、首次定位、启动顺序
+         ├─ callbacks.rs          # Slint 回调接线、错误提示与 3s 自动消失
+         ├─ window.rs             # winit 窗口事件、贴角刷新、Moved 防抖保存
+         ├─ events.rs             # 事件通道 drain、data/message 渲染、发送
+         ├─ expiry.rs             # 消息到期淡出与移除（deadline/leaving、fix_show_role）
+         ├─ activation.rs         # passive/active 状态机、点击穿透、焦点交接
+         ├─ hotkey.rs             # 全局快捷键（KGlobalAccel / XGrabKey）
          ├─ model.rs              # role 归一化、内容换行规范化、ConversationLine 构造
          ├─ pet.rs                # winit 调用：hittest/focus/drag/window id/fallback monitor
          ├─ placement.rs          # 工作区、贴角公式、offset 换算
@@ -94,8 +101,9 @@ client/
 职责边界：
 
 - `client/` 只负责“把服务端的 data/event 变成 Slint 状态”，不负责其他视图。
-- `windows/instance/mod.rs` 是唯一知道“何时 attach / 何时隐藏 / 何时回被动”的地方。
-- `pet.rs`、`placement.rs`、`x11.rs` 是平台细节；修改窗口平台行为应优先落在这三处，不要把 winit/x11rb 调用散落到 `mod.rs`。
+- `windows/instance/` 按职能拆分：attach/启动顺序在 `lifecycle.rs`，数据流在 `events.rs`，消息生命周期在 `expiry.rs`，状态机在 `activation.rs`，原生窗口事件与贴角刷新在 `window.rs`，Slint 回调与错误提示在 `callbacks.rs`；`mod.rs` 只保留结构体、字段、`InstanceEvent` 和模块声明。
+- 只有 `lifecycle.rs` 知道“何时 attach / 何时 detach / 启动时如何定位”；passive/active 的唯一入口是 `activation.rs`。
+- `pet.rs`、`placement.rs`、`x11.rs` 是平台细节；修改窗口平台行为应优先落在这三处，不要把 winit/x11rb 调用散落到 `events.rs`/`activation.rs` 等 UI 逻辑里。
 - `model.rs` 是纯数据转换，不依赖 Slint 组件，便于单独测试（当前没有单测）。
 
 ## 5. 启动与退出
@@ -106,7 +114,7 @@ client/
 2. `slint::BackendSelector` 选择 `winit` 后端。
 3. `Config::load()`、`WindowState::load()`；文件缺失/损坏时回退默认值。
 4. 创建 tokio multi-thread runtime，启动 `client::spawn(runtime.handle(), url)`。
-5. `InstanceView::new`：
+5. `InstanceView::new`（`lifecycle.rs`）：
    - 建立 `std::sync::mpsc::channel::<InstanceEvent>()`；
    - 计算 path（`["inst", pinned_instance]`）与 path_key；
    - `client.attach(path)` 取得 `ClientBus`，并在 Bus 上注册 data / message 监听；
@@ -114,11 +122,11 @@ client/
    - 设置 `pet` / `active` / `compositing` / `passive-opacity` / lines 模型 / 文本状态；
    - 根据 pet/normal 选择尺寸，`set_size`；pet 再计算工作区并 `set_position`；
    - 记录启动时的 X11 焦点（用于失活恢复）。
-6. `InstanceView::start`：
-   - 注册 Slint 回调与 `on_winit_window_event`；
+6. `InstanceView::start`（`lifecycle.rs`）：
+   - 注册 Slint 回调（`callbacks.rs`）与 `on_winit_window_event`（`window.rs`）；
    - pet 下注册全局热键；注册失败则后续以 active 态启动；
    - 设置 close 处理：pet 隐藏，normal 退出事件循环；
-   - 启动 33ms pump Timer，`show()`；
+   - 启动 33ms pump Timer（`events.rs::start_pump_timer`），`show()`；
    - pet 下执行首次 `passivate`（进入被动、关闭鼠标命中、恢复外部焦点），或 debug 环境强制 `activate`。
 7. `ui.run()` 进入 Slint 事件循环。
 8. `run` 返回后 `save_now()` 写窗口 offset。
@@ -153,6 +161,7 @@ sequenceDiagram
 - `InstanceEvent::Message`：Bus 的 `on("message")` 回调里取 `args[0]` 解析 `InstanceMessage`，追加到 `VecModel<ConversationLine>`。
 - `InstanceEvent::SendError`：`InvokeFuture` 失败时投递；如果草稿为空则恢复上一次发送的文本，显示 3 秒错误。
 - `Connected/Disconnected`：当前只打印日志，不改变窗口可见状态。
+- pump 每帧在排空事件后调用 `expiry::expire_lines()`：到期的行先标记淡出，动画播完再从模型删除（见 [instance-window.md §5.1](instance-window.md#51-消息自动移除)）。
 
 ### 6.2 UI → 服务端
 
@@ -176,9 +185,9 @@ TextInput accepted（Enter；发送按钮当前被注释）
 | `WindowState` / `PetWindowState` | `src/config.rs` | 仅保存 pet offset |
 | `ClientHandle` | `src/client/connection.rs` | 连接句柄：attach 返回 `ClientBus`、连接事件、close |
 | `ClientBus` | `src/client/connection.rs` | 一个 path 的句柄：data / on / on_data / invoke / func |
-| `InstanceEvent` | `src/windows/instance/mod.rs` | 网络回调 → UI 的事件枚举 |
+| `InstanceEvent` | `src/windows/instance/mod.rs` | 网络回调 → UI 的事件枚举；drain 与处理在 `events.rs` |
 | `InstanceData` / `StatusData` / `InstanceMessage` | `src/client/protocol.rs` | 线上数据形状 |
-| `InstanceView` | `src/windows/instance/mod.rs` | 控制器；持有 UI、模型、定时器、X11、配置 |
+| `InstanceView` | `src/windows/instance/mod.rs` | 控制器；持有 UI、模型、定时器、X11、配置。`impl` 按职能分散在同目录子模块 |
 | `ConversationLine` / `InstanceRole` | `ui/models.slint`（Rust 侧由 `include_modules!` 生成） | Slint 模型行 |
 | `Rect` / `PhysRect` | `placement.rs` / `x11.rs` | 逻辑/物理矩形 |
 
@@ -199,6 +208,7 @@ classDiagram
 - `ClientHandle` 是 `Clone` 的发送端；`InstanceView` 持有 `ClientBus`，Drop 时释放引用（Bus teardown 后发送 detach）；client task 检测到命令通道关闭后退出。
 - `X11`（内部是 `RustConnection`）只在 UI 线程创建和使用；不要跨线程传。
 - `VecModel<ConversationLine>` 由 `Rc` 持有，UI 与控制器共享同一模型；push/remove 必须发生在 UI 线程。
+- 消息到期用 `InstanceView::epoch`（`std::time::Instant`，在 `new` 中创建）作为单调时钟零点，deadline 存在 `ConversationLine.deadline`，不依赖墙钟。
 
 ## 9. 与设计稿的差异
 

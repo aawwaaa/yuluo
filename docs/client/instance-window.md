@@ -4,7 +4,7 @@
 
 ## 1. 两种窗口壳
 
-代码位置：`src/windows/instance/mod.rs` 的 `InstanceView::new/start`；Slint 根组件在 `ui/instance/instance-window.slint`。
+代码位置：`src/windows/instance/lifecycle.rs` 的 `InstanceView::new/start`（结构体与字段在 `mod.rs`）；Slint 根组件在 `ui/instance/instance-window.slint`。
 
 | 维度 | pet shell | normal shell |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ InstanceWindow (Window)
 | --- | --- |
 | `ui/instance/instance-window.slint` | Window 属性、Esc、card alpha/圆角、header、布局、公共函数 |
 | `ui/instance/conversation.slint` | `Flickable`、`at-bottom` 计算、贴底函数、`scroll-position` 回调 |
-| `ui/instance/message-row.slint` | 角色标签、气泡宽度/颜色、info 行 |
+| `ui/instance/message-row.slint` | 角色标签、气泡宽度/颜色、info 行、到期淡出动画 |
 | `ui/instance/status-bar.slint` | Idle/Run 标签、statusData、Detail 点击 |
 | `ui/instance/composer.slint` | 暗色 TextInput、占位符、Enter 发送、当前被注释的发送按钮 |
 | `ui/theme.slint` | 颜色/字号/间距/圆角 token |
@@ -79,7 +79,7 @@ InstanceWindow (Window)
 | `drag-window` | callback | — | header 按下，Rust 调 winit `drag_window` |
 | `open-detail` | callback | — | Detail 点击；当前只显示“尚未实现”错误 |
 | `activity` | callback | — | 输入/滚动活动，重置自动回被动计时 |
-| `request-passive` | callback | — | Esc；Rust 侧还有 hotkey_ok 守卫 |
+| `request-passive` | callback | — | Esc；Rust 侧还有 hotkey 可用性守卫 |
 | `hotkey-toggle` | callback | — | Rust 收到全局热键后经 `invoke_hotkey_toggle()` 触发，转发到 `toggle()` |
 | `scroll-position(bool)` | callback | — | 用户滚动后报告是否贴底 |
 
@@ -124,6 +124,9 @@ export struct ConversationLine {
     label: string,
     content: string,
     show-role: bool,
+    // UI 内部字段，不上协议：deadline 是单调时钟毫秒（0 = 永不移除），leaving 表示正在淡出。
+    deadline: int,
+    leaving: bool,
 }
 ```
 
@@ -134,11 +137,12 @@ Rust 转换在 `src/windows/instance/model.rs`：
 3. `content` 只做 `\r\n` / `\r` → `\n`；不解析 Markdown，不支持图片/附件。
 4. `show-role = role != Info && (是第一行 || 上一行 role != 当前 role)`。
 5. 空 content 仍生成一个空气泡（与 frontend 一致）。
+6. `deadline = now + message_auto_remove * 1000`（`0` = 不移除，见 §5.1），`leaving = false`。
 
-追加逻辑（`InstanceView::append_message`）：
+追加逻辑（`InstanceView::append_message`，实现在 `events.rs`）：
 
-- 先根据模型最后一行计算 `show-role`，再 push。
-- 如果超过 `pet.max_lines`，从头部删除；删除后如果新的第一行是非 info 且 `show-role` 为 false，会把它改回 true（补回被截断的标签）。
+- 先根据模型最后一行计算 `show-role`，再用 `model::make_line(message, show_role, self.new_deadline())` push。
+- 如果超过 `pet.max_lines`，从头部删除；删除后调用 `fix_show_role(0)`，把新的首行（非 info）标签补回。
 - 如果 `stick_to_bottom` 为 true，标记 3 次重试贴底（见下节）。
 - 如果当前 active，重置自动回被动计时。
 
@@ -147,7 +151,7 @@ Rust 转换在 `src/windows/instance/model.rs`：
 - info 行不显示角色标签，不画气泡，文字 muted、可换行。
 - user 行右对齐；instance/other 左对齐；整行最多 85% 宽度。
 - 气泡宽度由 `min(bubble-layout.preferred-width, root.width * 85%)` 决定；长文本靠 `word-wrap` 换行。
-- 消息只追加，不编辑、不删除单条、不做历史重放；重连后保留进程内已有行。
+- 消息只追加，不能编辑/单条删除/历史重放；到期自动移除与 `max_lines` 裁剪是仅有的删除路径；重连后保留进程内已有行。
 - 当前没有 “新消息提示/未读” 机制；上滚后新消息静默追加，滚回底部才恢复贴底。
 
 已知边界：
@@ -155,6 +159,21 @@ Rust 转换在 `src/windows/instance/model.rs`：
 - 没有 Markdown/链接/代码块渲染。
 - 无空格长串（超长 URL 等）可能超出气泡；Slint 的 `word-wrap` 不保证任意字符断行，必要时需要在 Rust 侧插入零宽空格或做截断。
 - 字体未打包，使用系统字体；等宽角色标签不一定真的等宽。
+
+### 5.1 消息自动移除
+
+实现：`src/windows/instance/expiry.rs` + `ui/instance/message-row.slint`。
+
+- 开关：顶层配置 `message_auto_remove`（默认 `60` 秒；`0` = 不移除），启动时读取一次。
+- 每条消息 append 时写入 `deadline`；时钟是进程启动后的单调毫秒（`InstanceView::epoch`，i32，约 24.8 天环绕一次，比较用 wrapping 差值）。
+- 33ms 的 `pump` 每帧调用 `expire_lines()`：
+  1. 到期的行先置 `leaving = true`，并把 `deadline` 改成 `now + 240ms`；
+  2. Slint 侧 `MessageRow` 播放 220ms 淡出：内容上移 6px、`opacity` 到 0；
+  3. 240ms 后再 `remove` 该行，调用 `fix_show_role` 补齐角色标签，必要时安排贴底重试。
+- 淡出期间行仍占位；真正删除后下方行才整体上移。
+- `max_lines` 裁剪（`lines.remove(0)`）是立即删除，**不播淡出**；积压超过上限时最旧的行会直接消失。
+- `deadline`/`leaving` 是 UI 内部字段，不在线上协议里；模型本来就是进程内的，重启/重连不会恢复旧消息计时。
+- 改动画时长时要同步 `message-row.slint` 的 `220ms` 与 `expiry::FADE_OUT_MS`（240ms）。
 
 ## 6. 滚动与贴底
 
@@ -179,6 +198,7 @@ Flickable {
 - 新消息到达时，只有 `stick_to_bottom == true` 才安排贴底；用户上滚超过阈值后不会被打扰。
 - 贴底执行：Rust 在 pump 定时器中连续 3 个 tick（约 99ms）调用 `invoke_scroll_to_bottom()`，给布局留出更新时间；这是为了修复“最后一行已到达但布局还没算完”的尾巴。
 - 发送消息时强制 `stick_to_bottom = true` 并安排 3 次贴底。
+- 到期删行后（`expiry::expire_lines`）如果 `stick_to_bottom` 为 true，同样安排 3 次贴底重试，避免视图停在半空。
 - 没有虚拟化：`Flickable` 会布局所有行；`max_lines` 限制总行数。设计稿里的 `ListView` 是后续优化方向。
 
 ## 7. 输入与发送
@@ -190,7 +210,7 @@ Flickable {
 - 点击输入区留白会调用 `input.focus()`。
 - `edited` 只上报 `activity`；文本通过 `text <=> root.draft` 双向绑定。
 - `accepted`（Enter）触发 `send`。
-- **发送按钮**：`composer.slint` 中的 `send-button` 代码块当前被注释（2026-12-06 工作树）。因此 UI 上没有“发送”按钮，**只能用 Enter 发送**。恢复方式见 [maintenance.md](maintenance.md) 的 2.5 节。
+- **发送按钮**：`composer.slint` 中的 `send-button` 代码块当前被注释（2026-12-12 工作树）。因此 UI 上没有“发送”按钮，**只能用 Enter 发送**。恢复方式见 [maintenance.md](maintenance.md) 的 2.5 节。
 - 发送流程：
   1. 读取 `draft`（允许空字符串，和 frontend 一致）；
   2. 记录到 `last_sent`；
@@ -215,6 +235,8 @@ Flickable {
 - 主窗口不渲染 modules；`modules` 字段只反序列化，未使用。
 
 ## 9. 被动 / 激活状态机
+
+实现：`src/windows/instance/activation.rs`（`toggle/activate/passivate/note_activity/apply_hit_test`）、`hotkey.rs`（全局快捷键）、`callbacks.rs`（Slint 回调接线）。
 
 ```mermaid
 stateDiagram-v2
@@ -253,13 +275,13 @@ stateDiagram-v2
 | 触发 | 行为 |
 | --- | --- |
 | `Super+M` pressed | `toggle()`；隐藏时先 `show()` |
-| Esc | 仅 pet、active、hotkey_ok 时 passivate |
+| Esc | 仅 pet、active、hotkey 可用时 passivate |
 | 15s 无活动 | 自动 passivate（条件同上） |
 | 输入编辑 / 对话滚动 / 发送 | `activity` → 重置自动回被动计时 |
 | header 拖拽 | 调 winit `drag_window()`；**不**重置自动回被动计时 |
 | WM close | pet 隐藏，normal 退出事件循环 |
 
-注意：`hotkey_ok == false` 时应用以 active 启动，并且 Esc/自动回被动都被禁用（`request_passive` 和 `arm_auto_passive` 都检查 hotkey_ok）。这是有意的兜底，避免没有恢复入口时把窗口锁在被动。
+注意：`InstanceView.hotkey` 为 `None`（注册失败）时应用以 active 启动，并且 Esc/自动回被动都被禁用（`request_passive` 和 `arm_auto_passive` 都检查 `hotkey.borrow().is_some()`）。这是有意的兜底，避免没有恢复入口时把窗口锁在被动。
 
 ### 启动阶段
 
@@ -270,7 +292,7 @@ stateDiagram-v2
 
 ## 10. 焦点交接
 
-完整平台细节见 [x11-and-placement.md](x11-and-placement.md#7-焦点交接)。这里只强调行为：
+实现：`activation.rs`（`activate` 记录、`passivate` 恢复）+ `pet.rs::window_id` + `x11.rs`。完整平台细节见 [x11-and-placement.md](x11-and-placement.md#7-焦点交接)。这里只强调行为：
 
 - 启动前记录一次当前输入焦点作为初始 `prev_focus`。
 - 每次 activate 前记录当前焦点（排除自身），passivate 时恢复。
@@ -298,10 +320,14 @@ stateDiagram-v2
 | --- | --- |
 | 颜色/字号/间距 | `ui/theme.slint`、`ui/instance/*.slint` |
 | 消息布局/角色样式 | `ui/instance/message-row.slint`、`src/windows/instance/model.rs` |
-| 滚动/贴底 | `ui/instance/conversation.slint`、`InstanceView::append_message/pump` |
-| 输入/发送 | `ui/instance/composer.slint`、`InstanceView::on_send` |
-| 状态机/热键/焦点 | `src/windows/instance/mod.rs`、`src/windows/instance/pet.rs` |
-| 贴角/工作区 | `src/windows/instance/placement.rs`、`x11.rs` |
+| 消息到期/淡出 | `src/windows/instance/expiry.rs`、`ui/instance/message-row.slint`、`src/config.rs` |
+| 滚动/贴底 | `ui/instance/conversation.slint`、`events.rs::append_message/on_send/pump`、`expiry.rs::expire_lines` |
+| 输入/发送 | `ui/instance/composer.slint`、`events.rs::on_send` |
+| 数据流/事件处理 | `src/windows/instance/events.rs`、`lifecycle.rs` |
+| Slint 回调/错误提示 | `src/windows/instance/callbacks.rs` |
+| 状态机/热键/焦点 | `activation.rs`、`hotkey.rs`、`pet.rs` |
+| 窗口事件/贴角刷新 | `window.rs`、`placement.rs`、`x11.rs` |
+| 构造/启动顺序 | `src/windows/instance/lifecycle.rs` |
 | 数据字段/协议 | `src/client/protocol.rs`、`reference/instance-protocol.md` |
 
 更多改动步骤见 [maintenance.md](maintenance.md)。

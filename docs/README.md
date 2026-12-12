@@ -29,9 +29,11 @@
 
 ## 代码即事实
 
-- 文档基于 2026-12-06 的 `client/` 工作树编写。该工作树在提交 `127a989 client: instance` 之后还有两处 UI 调整：
-  - `client/ui/instance/composer.slint` 的发送按钮被注释，**当前只能按 Enter 发送**；
-  - `client/ui/instance/message-row.slint` 的 user 气泡文字色改成了 `Theme.text`。
+- 文档基于 2026-12-12 的 `client/` 工作树编写。相对提交 `127a989 client: instance`，工作树里还有这些未提交改动：
+  - `client/src/windows/instance/` 按职能拆成多个文件：`mod.rs` 只留 `InstanceView` 结构体与 `InstanceEvent`，实现分散在 `lifecycle.rs`、`callbacks.rs`、`window.rs`、`events.rs`、`expiry.rs`、`activation.rs` 以及原有的 `hotkey.rs`/`model.rs`/`pet.rs`/`placement.rs`/`x11.rs`；
+  - 新增消息自动移除（顶层配置 `message_auto_remove`，默认 60s，到期向上淡出后删除），`ConversationLine` 因此多了 `deadline`/`leaving` 两个 UI 内部字段；
+  - `client/ui/instance/composer.slint` 的发送按钮仍被注释，**当前只能按 Enter 发送**；
+  - `client/ui/instance/message-row.slint` 的 user 气泡文字色仍是 `Theme.text`。
   这些差异记录在 [known-limitations.md](client/known-limitations.md)。
 - 行为、默认值、错误文案以代码为准。代码变化时请同步对应文档；如果来不及，至少更新本页和 `known-limitations.md`。
 - 文档中的 Markdown 链接相对当前文档；文中裸写的源码路径（如 `src/config.rs`、`ui/theme.slint`）默认相对 `client/`，跨目录时会写明 `client/...`、`protocol/...`。

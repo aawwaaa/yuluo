@@ -202,9 +202,9 @@ UI 线程 ◀──── InstanceEvent (std mpsc) ◀── 回调里 send()
 约束：
 
 - 监听器类型是 `Fn(...) + Send + Sync + 'static`，因为它们在 tokio 线程被调用。
-- **不要在监听器里直接操作 Slint 组件**。正确做法是向 UI 线程的 `std::sync::mpsc` 发消息，由 Slint `Timer` 拉取（当前 `InstanceView` 的 33ms pump 就是这样做的）。
+- **不要在监听器里直接操作 Slint 组件**。正确做法是向 UI 线程的 `std::sync::mpsc` 发消息，由 Slint `Timer` 拉取（当前 `windows/instance/events.rs` 的 33ms pump 就是这样做的）。
 - `InstanceView` 的 `InstanceEvent` 就是这层桥：`Data(InstanceData)`、`Message(InstanceMessage)`、`Connected`、`Disconnected`、`SendError`。
-- invoke 的 Future 也应在 tokio runtime 上 await；`InstanceView::on_send` 通过 `runtime.spawn` 等待结果后再把 `SendError` 投递给 UI 线程。
+- invoke 的 Future 也应在 tokio runtime 上 await；`windows/instance/events.rs::on_send` 通过 `runtime.spawn` 等待结果后再把 `SendError` 投递给 UI 线程。
 
 ## 10. 与 frontend `client.ts` 的对应
 

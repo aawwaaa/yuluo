@@ -7,47 +7,60 @@ export component MessageRow inherits Rectangle {
     width: 100%;
     height: root-layout.preferred-height;
 
-    root-layout := VerticalLayout {
-        spacing: Theme.space-1;
+    // 到期后向上淡出：先透明、同时上移一点；淡出结束由 Rust 端从模型移除。
+    // 时长与 Rust 端 expiry::FADE_OUT_MS 对应。
+    content := Rectangle {
+        x: 0;
+        width: 100%;
+        height: root-layout.preferred-height;
+        y: line.leaving ? -6px : 0px;
+        opacity: line.leaving ? 0 : 1;
 
-        if line.show-role && line.role != InstanceRole.info : Text {
-            text: line.label;
-            color: Theme.text-muted;
-            font-size: Theme.text-xs;
-            horizontal-alignment: line.role == InstanceRole.user ? right : left;
-            width: 100%;
-        }
+        animate opacity { duration: 220ms; easing: ease-in; }
+        animate y { duration: 220ms; easing: ease-in; }
 
-        if line.role == InstanceRole.info : Text {
-            text: line.content;
-            color: Theme.text-muted;
-            font-size: Theme.text-xs;
-            wrap: word-wrap;
-            width: 100%;
-        }
+        root-layout := VerticalLayout {
+            spacing: Theme.space-1;
 
-        if line.role != InstanceRole.info : HorizontalLayout {
-            alignment: line.role == InstanceRole.user ? end : start;
+            if line.show-role && line.role != InstanceRole.info : Text {
+                text: line.label;
+                color: Theme.text-muted;
+                font-size: Theme.text-xs;
+                horizontal-alignment: line.role == InstanceRole.user ? right : left;
+                width: 100%;
+            }
 
-            bubble := Rectangle {
-                background: line.role == InstanceRole.user
-                    ? @linear-gradient(135deg, Theme.primary 0%, Theme.primary-dark 100%)
-                    : Theme.bg-elevated;
-                border-radius: Theme.radius-lg;
-                border-width: line.role == InstanceRole.user ? 0px : 1px;
-                border-color: Theme.border;
+            if line.role == InstanceRole.info : Text {
+                text: line.content;
+                color: Theme.text-muted;
+                font-size: Theme.text-xs;
+                wrap: word-wrap;
+                width: 100%;
+            }
 
-                width: min(bubble-layout.preferred-width, root.width * 85%);
-                height: bubble-layout.preferred-height;
+            if line.role != InstanceRole.info : HorizontalLayout {
+                alignment: line.role == InstanceRole.user ? end : start;
 
-                bubble-layout := VerticalLayout {
-                    padding: 6px;
+                bubble := Rectangle {
+                    background: line.role == InstanceRole.user
+                        ? @linear-gradient(135deg, Theme.primary 0%, Theme.primary-dark 100%)
+                        : Theme.bg-elevated;
+                    border-radius: Theme.radius-lg;
+                    border-width: line.role == InstanceRole.user ? 0px : 1px;
+                    border-color: Theme.border;
 
-                    Text {
-                        text: line.content;
-                        wrap: word-wrap;
-                        font-size: Theme.text-sm;
-                        color: Theme.text;
+                    width: min(bubble-layout.preferred-width, root.width * 85%);
+                    height: bubble-layout.preferred-height;
+
+                    bubble-layout := VerticalLayout {
+                        padding: 6px;
+
+                        Text {
+                            text: line.content;
+                            wrap: word-wrap;
+                            font-size: Theme.text-sm;
+                            color: Theme.text;
+                        }
                     }
                 }
             }

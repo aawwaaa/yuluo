@@ -113,6 +113,7 @@ SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 | 10 | 重启进程 | 根据 `window-state.toml` 恢复 offset |
 | 11 | 建 `config.toml` 设 `pet.enabled=false` | 启动 480×640 普通窗，始终 active，无 header |
 | 12 | 关掉 stub，输入并发送 | 显示“发送失败：...”并把文本恢复到输入框（草稿为空时） |
+| 13 | 顶层设 `message_auto_remove = 2` 后重启，发一条消息 | 约 2s 后该行向上淡出并从列表消失；改回 0 则一直保留 |
 
 如果系统没有物理键盘/鼠标可用 XTest 模拟；注意 XWayland 下合成事件可能被 WM 特殊处理（尤其拖拽）。
 
@@ -136,6 +137,8 @@ SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 | 配置保存失败 | 配置目录只读；设置 `XDG_CONFIG_HOME` 到可写目录 |
 | `MESA: Failed to query drm device` / `failed to load driver: iris` | 无 GPU/驱动权限，通常不影响窗口；若渲染失败再排查 EGL |
 | 修改配置不生效 | 配置只在启动时读取，需重启 |
+| 消息过一会儿自己消失 | `message_auto_remove` 在生效（默认 60s），不是漏消息 | 调大秒数；`0` 关闭自动移除 |
+| 消息不消失 | `message_auto_remove` 写在了 `[connection]`/`[pet]` 表之后被 TOML 归入该表，客户端忽略 | 顶层键写在第一个 `[table]` 之前，然后重启 |
 
 ## 9. 日志与调试断点
 
@@ -146,8 +149,9 @@ SLINT_LIVE_PREVIEW=1 cargo run --features slint/live-preview
 - 热键：`初始化/注册全局快捷键失败`
 - 拖动：`拖动窗口失败`
 - 窗口显示：`显示 Instance 窗口失败`
+- 消息到期：没有日志；调试时在 `expiry.rs::expire_lines` 打点，观察行的 `deadline/leaving` 与 `now_ms()`
 
-需要临时观察状态时，优先在 `InstanceView::pump`、`handle_instance_event`、`activate/passivate` 加 `eprintln!`；注意不要把临时日志提交。
+需要临时观察状态时，优先在 `events.rs::pump`、`events.rs::handle_instance_event`、`activation.rs::activate/passivate`、`expiry.rs::expire_lines` 加 `eprintln!`；注意不要把临时日志提交。
 
 ## 10. 工作约定
 

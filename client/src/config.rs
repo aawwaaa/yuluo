@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
-#[derive(Default)]
 pub struct Config {
     pub connection: ConnectionConfig,
     pub pet: PetConfig,
@@ -32,6 +31,17 @@ pub struct PetConfig {
     pub click_through: bool,
     pub show_in_taskbar: bool,
     pub monitor: String,
+    /// 消息 append 后多少秒自动移除；0 表示不自动移除。
+    pub message_auto_remove: u64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            connection: ConnectionConfig::default(),
+            pet: PetConfig::default()
+        }
+    }
 }
 
 impl Default for ConnectionConfig {
@@ -57,6 +67,7 @@ impl Default for PetConfig {
             click_through: true,
             show_in_taskbar: false,
             monitor: "primary".into(),
+            message_auto_remove: 60
         }
     }
 }
@@ -120,6 +131,7 @@ impl Config {
         self.pet.height = self.pet.height.clamp(240, 1600);
         self.pet.max_lines = self.pet.max_lines.clamp(20, 5000);
         self.pet.margin = self.pet.margin.clamp(0, 400);
+        self.pet.message_auto_remove = self.pet.message_auto_remove.min(86_400);
     }
 }
 
