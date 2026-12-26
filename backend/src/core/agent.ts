@@ -358,13 +358,13 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     return {} as any
   }
   
-  appendMessage(message: ProviderMessage, meta: any = {}) {
+  appendMessage(message: ProviderMessage, meta: any = {}, after: Message | null = null) {
     transcript(this, message)
     const msg = {
       data: message,
       meta: Object.assign(this._generateMetadataFor(message), meta)
     }
-    this.context.push(msg)
+    this.context.splice(after? this.context.indexOf(after) + 1: this.context.length, 0, msg)
     this.event.emit("appendMessage", msg)
     this.sync(true)
     return msg
@@ -435,7 +435,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
 
       for (const {id} of tool_calls) {
         if (dir[id]?.finished) continue
-        this.completeToolCall(id, "", dir)
+        this.completeToolCall(id, "", dir, last)
       }
     }
   }
@@ -458,16 +458,16 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
       const dir = meta.tool_calls ??= {}
 
       await Promise.all(tool_calls.map(({id, function: {name, arguments: args_str}}) =>
-        this.processToolCall(id, name, args_str, dir)))
+        this.processToolCall(id, name, args_str, dir, last)))
     }
   }
 
-  private async processToolCall(id: string, name: string, args_str: string, dir: any) {
+  private async processToolCall(id: string, name: string, args_str: string, dir: any, last: Message) {
     if (dir[id]?.finished) return
     const tool = this.manager.app.tool.get(name)
     if (!tool) {
       console.warn("Unknown tool: ", name)
-      this.completeToolCall(id, "Error: unknown tool " + name, dir)
+      this.completeToolCall(id, "Error: unknown tool " + name, dir, last)
       return
     }
     dir[id] ??= {}
@@ -481,23 +481,23 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
         const data = dir[id].data
         const ret = await tool.resume(this, args, data)
         const result = tool.result(this, args, data, ret)
-        this.completeToolCall(id, result, dir)
+        this.completeToolCall(id, result, dir, last)
       } catch (e) {
         console.error(e)
-        this.completeToolCall(id, "Error: " + String(e), dir)
+        this.completeToolCall(id, "Error: " + String(e), dir, last)
       }
     } catch (e) {
       console.error(e)
-      this.completeToolCall(id, "Error while JSON parsing: " + e, dir)
+      this.completeToolCall(id, "Error while JSON parsing: " + e, dir, last)
     }
   }
 
-  private completeToolCall(id: string, content: string, dir: any) {
+  private completeToolCall(id: string, content: string, dir: any, last: Message) {
     this.appendMessage({
       role: "tool",
       tool_call_id: id,
       content
-    })
+    }, {}, last)
     dir[id] ??= {}
     delete dir[id].data
     dir[id].finished = true
