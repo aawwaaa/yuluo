@@ -37,5 +37,3 @@ Use live preview only during development, and keep it out of the build files.
   use the plugin's preview, or a screenshot of the live-preview application.
 - When the UI changes visibly, update the screenshots in `README.md`.
 - Format changed `.slint` files with `slint-lsp format -i <file>`.
-
-## You can read the document first before touching the code, remember to update the document at ../docs when a change made
