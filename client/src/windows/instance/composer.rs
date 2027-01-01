@@ -12,7 +12,7 @@ use slint::{Image, Model, SharedString, Timer};
 
 use crate::client::protocol::ContentObject;
 use crate::client::resource;
-use crate::utils::file_picker;
+use crate::utils::{capture, file_picker};
 use crate::{ComposerItem, ComposerItemKind};
 
 use super::{InstanceEvent, InstanceView};
@@ -949,13 +949,33 @@ impl InstanceView {
         });
     }
 
-    /// 功能按钮左键：占位方法，后续接入功能面板。
     pub(super) fn on_composer_capture(&self) {
-        let _ = &self.config;
+        self.start_capture(capture::CaptureMode::Region);
     }
 
-    /// 菜单里的“全屏”：占位方法。
     pub(super) fn on_composer_fullscreen_capture(&self) {
-        let _ = &self.config;
+        self.start_capture(capture::CaptureMode::Fullscreen);
+    }
+
+    fn start_capture(&self, mode: capture::CaptureMode) {
+        let anchor = self.current_composer_anchor();
+        let tx = self.events_tx.clone();
+        self.runtime.spawn(async move {
+            match tokio::task::spawn_blocking(move || capture::capture(mode)).await {
+                Ok(Ok(paths)) => {
+                    if !paths.is_empty() {
+                        let _ = tx.send(InstanceEvent::FilesPicked { paths, anchor });
+                    }
+                }
+                Ok(Err(message)) => {
+                    let _ = tx.send(InstanceEvent::CaptureFailed(message));
+                }
+                Err(err) => {
+                    let _ = tx.send(InstanceEvent::CaptureFailed(format!(
+                        "截图任务失败：{err}"
+                    )));
+                }
+            }
+        });
     }
 }

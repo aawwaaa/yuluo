@@ -54,6 +54,7 @@ enum InstanceEvent {
         anchor: composer::ComposerAnchor,
     },
     FilePickerFailed(String),
+    CaptureFailed(String),
     UploadPreview {
         upload_id: i32,
         bytes: Vec<u8>,

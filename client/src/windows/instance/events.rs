@@ -70,6 +70,9 @@ impl InstanceView {
             InstanceEvent::FilePickerFailed(message) => {
                 self.show_error(format!("选择文件失败：{message}"));
             }
+            InstanceEvent::CaptureFailed(message) => {
+                self.show_error(format!("截图失败：{message}"));
+            }
             InstanceEvent::UploadPreview {
                 upload_id,
                 bytes,
