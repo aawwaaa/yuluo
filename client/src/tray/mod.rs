@@ -6,7 +6,8 @@
 //! 左键/右键菜单都由桌面环境渲染：KDE 等桌面在有菜单时两键都弹原生菜单，
 //! 此时不会调用 `activate`；若宿主发送了 Activate，`App` 会激活桌宠。
 
-use slint::{ModelRc, SharedString};
+#[allow(unused_imports)]
+use slint::{ModelRc, SharedString, ComponentHandle};
 
 use crate::AppTray;
 

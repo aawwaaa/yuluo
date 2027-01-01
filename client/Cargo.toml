@@ -36,4 +36,4 @@ codegen-units = 1
 lto = true
 
 [features]
-default = ["slint/mcp"]
+default = ["slint/mcp", "slint/live-preview"]

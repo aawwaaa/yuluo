@@ -44,10 +44,10 @@ Slint 内嵌了 MCP 服务器，可以在运行中的应用里查看元素树、
 SLINT_EMIT_DEBUG_INFO=1 SLINT_MCP_PORT=9315 slint-viewer filepath.slint
 ```
 
-用 `cargo run` 调试应用（`mcp` feature 通过命令行传入，不要写进 `Cargo.toml`）：
+用 `cargo run` 调试应用：
 
 ```sh
-SLINT_EMIT_DEBUG_INFO=1 SLINT_MCP_PORT=9315 cargo run --features slint/mcp
+SLINT_EMIT_DEBUG_INFO=1 SLINT_MCP_PORT=9315 cargo run
 ```
 
 连接后按 `list_windows` → `get_window_properties` → `get_element_tree`（先用 `maxElements=50`）的顺序查看界面，

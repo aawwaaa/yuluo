@@ -197,7 +197,7 @@ component InlineImageChip inherits Rectangle {
     }
 }
 
-// 输入框：文本与图片/文件附件按顺序内联排列。
+// 输入框：文本与图片/文件附件按顺序内联排列，文本超出宽度时单行横向滚动。
 // 消息发送时由 Rust 端按顺序拼成 protcol 的 ContentObject。
 export component Composer inherits Rectangle {
     in property <[ComposerItem]> items;
@@ -275,98 +275,133 @@ export component Composer inherits Rectangle {
                     cross-axis-alignment: center;
                     spacing: 4px;
 
+                    // 文本段宽度可被 Flexbox 压缩到行宽，内部 Flickable 负责横向滚动
+                    // （光标跟进、鼠标拖动、滚轮/触控板）；附件保持 preferred 宽度不被压缩。
                     for item in root.items : Rectangle {
-                        width: segment-layout.preferred-width;
-                        height: segment-layout.preferred-height;
+                        min-width: item.kind == ComposerItemKind.text
+                            ? 0px
+                            : segment-layout.preferred-width;
                         clip: true;
 
                         segment-layout := HorizontalLayout {
-                            min-width: 0px;
+                            min-width: 200px;
                             spacing: 0px;
                             alignment: start;
                             cross-axis-alignment: center;
 
-                            if item.kind == ComposerItemKind.text : TextInput {
-                                property <int> observed-focus-token: root.focus-token;
-                                property <int> observed-clear-token: root.clear-token;
-                                text: item.text;
-                                color: Theme.text;
-                                font-size: Theme.text-sm;
-                                single-line: true;
-                                min-width: 2px;
+                            if item.kind == ComposerItemKind.text : flick := Flickable {
+                                // 视口宽度由布局压缩；内容宽度至少是文本宽度（末尾多留一个光标宽度）。
+                                // Flickable 负责光标跟进与鼠标拖动/触控板滚动，滚轮在下方映射为横向滚动。
                                 horizontal-stretch: 0;
+                                min-width: 0px;
+                                preferred-width: edit.preferred-width + edit.text-cursor-width;
                                 height: 20px;
-                                vertical-alignment: center;
-                                selection-background-color: Theme.primary;
-                                selection-foreground-color: Theme.text-inverse;
+                                content-width: edit.preferred-width + edit.text-cursor-width;
+                                content-height: self.height;
 
-                                edited => {
-                                    root.item-edited(item.id, self.text);
-                                    root.focus-offset = self.cursor-position-byte-offset;
-                                    root.activity();
-                                }
-
-                                accepted => {
-                                    // 有文件还在上传时不能按 Enter 发送。
-                                    if (root.uploads.length == 0) {
-                                        root.send();
+                                // 位于 TextInput 下层：TextInput 忽略滚轮事件后，事件会传到这里。
+                                TouchArea {
+                                    scroll-event(event) => {
+                                        // 只有文本横向溢出时才拦截滚轮，并把垂直滚轮映射为左右滚动方向。
+                                        if (event.delta-x == 0px
+                                            && event.delta-y != 0px
+                                            && flick.content-width > flick.width) {
+                                            flick.scroll-to(
+                                                {
+                                                    x: -flick.content-x - event.delta-y,
+                                                    y: -flick.content-y
+                                                },
+                                                ScrollBehavior.instant
+                                            );
+                                            return accept;
+                                        }
+                                        reject
                                     }
                                 }
 
-                                key-pressed(event) => {
-                                    if (!self.has-selection) {
-                                        if (event.text == Key.Backspace) {
-                                            if (root.boundary-backspace(item.id, self.cursor-position-byte-offset)) {
-                                                return accept;
-                                            }
-                                        } else if (event.text == Key.Delete) {
-                                            if (root.boundary-delete(item.id, self.cursor-position-byte-offset)) {
-                                                return accept;
-                                            }
-                                        } else if (event.text == Key.LeftArrow) {
-                                            if (root.boundary-left(item.id, self.cursor-position-byte-offset)) {
-                                                return accept;
-                                            }
-                                        } else if (event.text == Key.RightArrow) {
-                                            if (root.boundary-right(item.id, self.cursor-position-byte-offset)) {
-                                                return accept;
-                                            }
+                                edit := TextInput {
+                                    property <int> observed-focus-token: root.focus-token;
+                                    property <int> observed-clear-token: root.clear-token;
+                                    text: item.text;
+                                    color: Theme.text;
+                                    font-size: Theme.text-sm;
+                                    single-line: true;
+                                    x: 0px;
+                                    y: 0px;
+                                    width: min(self.preferred-width + self.text-cursor-width, 100000px);
+                                    height: 100%;
+                                    vertical-alignment: center;
+                                    selection-background-color: Theme.primary;
+                                    selection-foreground-color: Theme.text-inverse;
+
+                                    edited => {
+                                        root.item-edited(item.id, self.text);
+                                        root.focus-offset = self.cursor-position-byte-offset;
+                                        root.activity();
+                                    }
+
+                                    accepted => {
+                                        // 有文件还在上传时不能按 Enter 发送。
+                                        if (root.uploads.length == 0) {
+                                            root.send();
                                         }
                                     }
-                                    reject
-                                }
 
-                                changed has-focus => {
-                                    if (self.has-focus) {
-                                        root.focus-item = item.id;
-                                        root.focus-offset = self.cursor-position-byte-offset;
+                                    key-pressed(event) => {
+                                        if (!self.has-selection) {
+                                            if (event.text == Key.Backspace) {
+                                                if (root.boundary-backspace(item.id, self.cursor-position-byte-offset)) {
+                                                    return accept;
+                                                }
+                                            } else if (event.text == Key.Delete) {
+                                                if (root.boundary-delete(item.id, self.cursor-position-byte-offset)) {
+                                                    return accept;
+                                                }
+                                            } else if (event.text == Key.LeftArrow) {
+                                                if (root.boundary-left(item.id, self.cursor-position-byte-offset)) {
+                                                    return accept;
+                                                }
+                                            } else if (event.text == Key.RightArrow) {
+                                                if (root.boundary-right(item.id, self.cursor-position-byte-offset)) {
+                                                    return accept;
+                                                }
+                                            }
+                                        }
+                                        reject
                                     }
-                                    root.item-focus(item.id, self.has-focus);
-                                }
 
-                                changed cursor-position-byte-offset => {
-                                    if (self.has-focus) {
-                                        root.focus-offset = self.cursor-position-byte-offset;
+                                    changed has-focus => {
+                                        if (self.has-focus) {
+                                            root.focus-item = item.id;
+                                            root.focus-offset = self.cursor-position-byte-offset;
+                                        }
+                                        root.item-focus(item.id, self.has-focus);
                                     }
-                                }
 
-                                init => {
-                                    if (root.focus-token > 0 && item.id == root.focus-item) {
-                                        self.focus();
-                                        self.set-selection-offsets(root.focus-offset, root.focus-offset);
+                                    changed cursor-position-byte-offset => {
+                                        if (self.has-focus) {
+                                            root.focus-offset = self.cursor-position-byte-offset;
+                                        }
                                     }
-                                }
 
-                                changed observed-focus-token => {
-                                    if (item.id == root.focus-item) {
-                                        self.focus();
-                                        self.set-selection-offsets(root.focus-offset, root.focus-offset);
+                                    init => {
+                                        if (root.focus-token > 0 && item.id == root.focus-item) {
+                                            self.focus();
+                                            self.set-selection-offsets(root.focus-offset, root.focus-offset);
+                                        }
                                     }
-                                }
 
-                                changed observed-clear-token => {
-                                    if (self.has-focus) {
-                                        self.clear-focus();
+                                    changed observed-focus-token => {
+                                        if (item.id == root.focus-item) {
+                                            self.focus();
+                                            self.set-selection-offsets(root.focus-offset, root.focus-offset);
+                                        }
+                                    }
+
+                                    changed observed-clear-token => {
+                                        if (self.has-focus) {
+                                            self.clear-focus();
+                                        }
                                     }
                                 }
                             }
