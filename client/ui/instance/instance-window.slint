@@ -24,6 +24,7 @@ export component InstanceWindow inherits Window {
     callback request-passive();
     callback hotkey-toggle();
     callback scroll-position(bool);
+    callback open-res(string);
 
     title: title-text;
     no-frame: pet;
@@ -77,6 +78,7 @@ export component InstanceWindow inherits Window {
                     lines: root.lines;
                     activity => { root.activity(); }
                     scroll-position(position) => { root.scroll-position(position); }
+                    open-res(url) => { root.open-res(url); }
                 }
 
                 StatusBar {

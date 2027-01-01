@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, SharedString, TimerMode};
 
+use crate::client::content::{http_base_from_url, resolve_resource_url};
+
 use super::{InstanceView, pet};
 
 impl InstanceView {
@@ -31,6 +33,13 @@ impl InstanceView {
         self.ui.on_open_detail(move || {
             if let Some(view) = w.upgrade() {
                 view.show_error("Detail 窗口尚未实现".into());
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_open_res(move |url| {
+            if let Some(view) = w.upgrade() {
+                view.open_res(url.as_str());
             }
         });
 
@@ -67,4 +76,39 @@ impl InstanceView {
                 }
             });
     }
+
+    fn open_res(&self, res: &str) {
+        if res.is_empty() {
+            return;
+        }
+        let base = http_base_from_url(&self.config.connection.url);
+        let url = resolve_resource_url(res, base.as_deref());
+        if let Err(err) = open_in_browser(&url) {
+            eprintln!("用浏览器打开外部资源失败（{url}）：{err}");
+        }
+    }
+}
+
+fn browser_command(url: &str) -> std::process::Command {
+    if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.arg(url);
+        command
+    } else if cfg!(target_os = "windows") {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        command
+    } else {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(url);
+        command
+    }
+}
+
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    let mut child = browser_command(url).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }

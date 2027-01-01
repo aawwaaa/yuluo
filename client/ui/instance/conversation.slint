@@ -5,6 +5,7 @@ export component Conversation inherits Rectangle {
     in property <[ConversationLine]> lines;
     callback activity();
     callback scroll-position(bool);
+    callback open-res(string);
 
     vertical-stretch: 1;
     min-height: 0px;
@@ -27,7 +28,10 @@ export component Conversation inherits Rectangle {
             padding: 8px;
             spacing: 6px;
 
-            for item in root.lines : MessageRow { line: item; }
+            for item in root.lines : MessageRow {
+                line: item;
+                open-res(url) => { root.open-res(url); }
+            }
         }
     }
 

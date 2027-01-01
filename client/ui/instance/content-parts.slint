@@ -1,0 +1,197 @@
+import { Theme } from "../theme.slint";
+import { ContentPart, ContentPartKind } from "../models.slint";
+
+// 有图片的 external：图片铺满卡片，文件名和 tags 叠在左下角同一行。
+component MediaCard inherits Rectangle {
+    in property <ContentPart> part;
+    callback open-res(string);
+
+    background: Theme.bg-elevated;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    width: 100%;
+    height: media-layout.preferred-height;
+    clip: true;
+
+    media-layout := VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            width: 100%;
+            height: media-image.preferred-height;
+
+            media-image := Image {
+                source: part.picture;
+                width: 100%;
+                image-fit: contain;
+            }
+
+            Rectangle {
+                x: 0;
+                y: parent.height - self.height;
+                width: 100%;
+                height: overlay-row.preferred-height;
+                background: @linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.65) 100%);
+
+                overlay-row := HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 4px;
+                    alignment: start;
+
+                    Text {
+                        text: part.name;
+                        color: #ffffff;
+                        font-size: Theme.text-sm;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    for tag in part.tags : Rectangle {
+                        background: rgba(255, 255, 255, 0.22);
+                        border-radius: Theme.radius-sm;
+                        height: overlay-tag-text.preferred-height + Theme.space-2;
+                        width: overlay-tag-text.preferred-width + Theme.space-4;
+
+                        overlay-tag-text := Text {
+                            text: tag;
+                            font-size: Theme.text-xs;
+                            color: #ffffff;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 图片下方不显示 res / ref 路径，只保留描述。
+        if part.desc != "" : VerticalLayout {
+            width: 100%;
+            padding: Theme.space-3;
+            spacing: Theme.space-2;
+
+            if part.desc != "" : Text {
+                text: part.desc;
+                wrap: word-wrap;
+                font-size: Theme.text-xs;
+                color: Theme.text-muted;
+            }
+
+        }
+    }
+
+    TouchArea {
+        clicked => { root.open-res(part.res); }
+    }
+}
+
+// 没有图片的 external（文件等）：卡片展示名称、描述、tags；不显示 file 类型和 res/ref。
+component FileCard inherits Rectangle {
+    in property <ContentPart> part;
+    callback open-res(string);
+
+    background: Theme.bg-elevated;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-md;
+    width: 200px;
+    height: file-layout.preferred-height;
+
+    file-layout := VerticalLayout {
+        width: 100%;
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+
+        if part.subtype != "file" : Rectangle {
+            width: subtype-text.preferred-width + Theme.space-4;
+            height: subtype-text.preferred-height + Theme.space-2;
+            background: Theme.surface;
+            border-radius: Theme.radius-sm;
+
+            subtype-text := Text {
+                text: part.subtype;
+                color: Theme.text-muted;
+                font-size: Theme.text-xs;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if part.name != "" : Text {
+            text: part.name;
+            wrap: word-wrap;
+            font-size: Theme.text-sm;
+            color: Theme.text;
+        }
+
+        if part.desc != "" : Text {
+            text: part.desc;
+            wrap: word-wrap;
+            font-size: Theme.text-xs;
+            color: Theme.text-muted;
+        }
+
+        if part.tags.length > 0 : HorizontalLayout {
+            spacing: Theme.space-2;
+
+            for tag in part.tags : Rectangle {
+                background: Theme.surface;
+                border-radius: Theme.radius-sm;
+                height: tag-text.preferred-height + Theme.space-2;
+                width: tag-text.preferred-width + Theme.space-4;
+
+                tag-text := Text {
+                    text: tag;
+                    font-size: Theme.text-xs;
+                    color: Theme.text-muted;
+                }
+            }
+        }
+
+    }
+
+    TouchArea {
+        clicked => { root.open-res(part.res); }
+    }
+}
+
+component ContentPartView inherits VerticalLayout {
+    in property <ContentPart> part;
+    in property <bool> muted: false;
+    callback open-res(string);
+    spacing: Theme.space-1;
+
+    if part.kind == ContentPartKind.text : Text {
+        text: part.text;
+        wrap: word-wrap;
+        font-size: root.muted ? Theme.text-xs : Theme.text-sm;
+        color: root.muted ? Theme.text-muted : Theme.text;
+    }
+
+    if part.kind == ContentPartKind.external && part.has-image : MediaCard {
+        part: part;
+        open-res(url) => { root.open-res(url); }
+    }
+
+    if part.kind == ContentPartKind.external && !part.has-image : FileCard {
+        part: part;
+        open-res(url) => { root.open-res(url); }
+    }
+}
+
+export component ContentParts inherits VerticalLayout {
+    in property <[ContentPart]> parts;
+    in property <bool> muted: false;
+    callback open-res(string);
+    spacing: muted ? Theme.space-1 : Theme.space-2;
+
+    for part in parts : ContentPartView {
+        part: part;
+        muted: root.muted;
+        open-res(url) => { root.open-res(url); }
+    }
+}

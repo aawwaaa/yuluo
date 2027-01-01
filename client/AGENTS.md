@@ -5,7 +5,7 @@ It started from the [slint-rust-template](https://github.com/slint-ui/slint-rust
 This file may be older than the code.
 Where they disagree, trust the code, and update this file.
 
-You will need the skill: `slint` for better coding.
+在操作/查看/修改 `client/` 的任何部分前确保 skill `slint` 已加载。
 
 ## Build and Run
 

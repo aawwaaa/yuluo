@@ -45,6 +45,7 @@ impl InstanceView {
             self.passivate();
         } else {
             self.activate();
+            self.ui.invoke_scroll_to_bottom();
         }
     }
 

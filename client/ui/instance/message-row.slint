@@ -1,8 +1,10 @@
 import { Theme } from "../theme.slint";
 import { ConversationLine, InstanceRole } from "../models.slint";
+import { ContentParts } from "content-parts.slint";
 
 export component MessageRow inherits Rectangle {
     in property <ConversationLine> line;
+    callback open-res(string);
 
     width: 100%;
     height: root-layout.preferred-height;
@@ -30,12 +32,11 @@ export component MessageRow inherits Rectangle {
                 width: 100%;
             }
 
-            if line.role == InstanceRole.info : Text {
-                text: line.content;
-                color: Theme.text-muted;
-                font-size: Theme.text-xs;
-                wrap: word-wrap;
+            if line.role == InstanceRole.info : ContentParts {
+                parts: line.parts;
+                muted: true;
                 width: 100%;
+                open-res(url) => { root.open-res(url); }
             }
 
             if line.role != InstanceRole.info : HorizontalLayout {
@@ -49,17 +50,18 @@ export component MessageRow inherits Rectangle {
                     border-width: line.role == InstanceRole.user ? 0px : 1px;
                     border-color: Theme.border;
 
-                    width: min(bubble-layout.preferred-width, root.width * 85%);
+                    width: line.has-image
+                        ? root.width * 75%
+                        : min(bubble-layout.preferred-width, root.width * 75%);
                     height: bubble-layout.preferred-height;
 
                     bubble-layout := VerticalLayout {
                         padding: 6px;
 
-                        Text {
-                            text: line.content;
-                            wrap: word-wrap;
-                            font-size: Theme.text-sm;
-                            color: Theme.text;
+                        ContentParts {
+                            parts: line.parts;
+                            width: 100%;
+                            open-res(url) => { root.open-res(url); }
                         }
                     }
                 }

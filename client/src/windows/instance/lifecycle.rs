@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString, Timer, VecModel};
 
+use crate::client::content::{ResolvedMessage, http_base_from_url, resolve_content};
 use crate::client::ClientHandle;
 use crate::client::protocol::{InstanceData, InstanceMessage, path_key};
 use crate::config::{Config, WindowState};
@@ -31,6 +32,27 @@ impl InstanceView {
 
         let (events_tx, events_rx) = std::sync::mpsc::channel();
 
+        // message 事件先进入这个队列，由 tokio 任务按顺序解析 ContentObject 并加载图片，
+        // 再通过 UI event channel 交给主线程。
+        let resource_base = http_base_from_url(&config.connection.url);
+        let (incoming_tx, mut incoming_rx) =
+            tokio::sync::mpsc::unbounded_channel::<InstanceMessage>();
+        {
+            let tx = events_tx.clone();
+            runtime.spawn(async move {
+                while let Some(message) = incoming_rx.recv().await {
+                    let parts = resolve_content(&message.content, resource_base.as_deref()).await;
+                    let resolved = ResolvedMessage {
+                        role: message.role,
+                        parts,
+                    };
+                    if tx.send(InstanceEvent::Message(resolved)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
         let data_subscription = {
             let tx = events_tx.clone();
             let error_key = path_key.clone();
@@ -44,12 +66,12 @@ impl InstanceView {
             )
         };
         let message_subscription = {
-            let tx = events_tx.clone();
+            let tx = incoming_tx;
             bus.on("message", move |args| {
                 if let Some(arg) = args.first() {
                     match serde_json::from_value::<InstanceMessage>(arg.clone()) {
                         Ok(message) => {
-                            let _ = tx.send(InstanceEvent::Message(message));
+                            let _ = tx.send(message);
                         }
                         Err(err) => eprintln!("message 事件解析失败：{err}"),
                     }

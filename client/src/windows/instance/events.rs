@@ -8,7 +8,8 @@ use serde_json::Value;
 use slint::{Model, SharedString, TimerMode};
 
 use crate::InstanceRole;
-use crate::client::protocol::{InstanceData, InstanceMessage};
+use crate::client::content::ResolvedMessage;
+use crate::client::protocol::InstanceData;
 
 use super::{InstanceEvent, InstanceView, model};
 
@@ -82,7 +83,10 @@ impl InstanceView {
         *self.data.borrow_mut() = data;
     }
 
-    fn append_message(&self, message: &InstanceMessage) {
+    fn append_message(&self, message: &ResolvedMessage) {
+        if message.parts.is_empty() {
+            return;
+        }
         let role = model::role_for(&message.role);
         let show_role = if role == InstanceRole::Info {
             false
@@ -102,8 +106,8 @@ impl InstanceView {
         }
         self.fix_show_role(0);
         if self.stick_to_bottom.get() {
-            // 新行要等下一帧布局完成，多等两帧再贴底。
-            self.scroll_retries.set(3);
+            // 图片内容的高度可能在首帧渲染后才确定，多等一会儿再贴底。
+            self.scroll_retries.set(20);
         }
         if self.active.get() {
             self.note_activity();

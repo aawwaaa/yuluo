@@ -108,8 +108,38 @@ pub struct StatusData {
     pub meta: Value,
 }
 
+/// 消息内容，对应 protocol/message.ts 的 `ContentObject`。
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ContentObject {
+    Empty,
+    Text {
+        content: String,
+    },
+    /// `image` / `file` 等附件共用 `external` 结构；`subtype` 区分具体类型。
+    External {
+        subtype: String,
+        #[serde(default)]
+        res: Option<String>,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        desc: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        meta: Option<Value>,
+        #[serde(default, rename = "ref")]
+        reference: Option<String>,
+    },
+    Array {
+        content: Vec<ContentObject>,
+    },
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct InstanceMessage {
     pub role: String,
-    pub content: String,
+    pub content: ContentObject,
 }

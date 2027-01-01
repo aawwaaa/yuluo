@@ -29,7 +29,8 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use slint::{ComponentHandle, Timer, VecModel};
 
-use crate::client::protocol::{InstanceData, InstanceMessage};
+use crate::client::content::ResolvedMessage;
+use crate::client::protocol::InstanceData;
 use crate::client::{ClientBus, Subscription};
 use crate::config::{Config, WindowState};
 use crate::{ConversationLine, InstanceWindow};
@@ -42,7 +43,7 @@ enum InstanceEvent {
     Connected,
     Disconnected(String),
     Data(InstanceData),
-    Message(InstanceMessage),
+    Message(ResolvedMessage),
     SendError(String),
 }
 
