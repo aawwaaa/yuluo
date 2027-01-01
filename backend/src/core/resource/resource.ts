@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { createWriteStream, mkdirSync, readdirSync, rmSync } from "node:fs"
+import { createWriteStream, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs"
 import {
   link,
   mkdir,
@@ -30,6 +30,11 @@ export type ResourceMeta = {
 export type ResourceData = { meta: ResourceMeta; data: Buffer }
 export type CreateResult = { meta: ResourceMeta; deduplicated: boolean }
 export type WriteOptions = { mime?: string; limitBytes?: number }
+export type ResourceStoreOptions = {
+  base64CacheTtlMs?: number
+  cacheTtlMs?: number
+}
+export const RES_BASE64_CACHE_TTL = 60 * 60 * 1000
 export type DayIndexFile = {
   version: 1
   day: string                     // YYYY-MM-DD，本地日期
@@ -107,14 +112,17 @@ export class ResourceStore {
   readonly metaRoot: string   // <dataDir>/res-meta
   readonly indexRoot: string  // <dataDir>/res-index
   readonly tempRoot: string   // <dataDir>/res-tmp
+  readonly base64CacheTtlMs: number
   private indexCache: { day: string; index: DayIndexFile } | null = null
   private indexQueue: Promise<void> = Promise.resolve()
+  private base64Cache = new Map<ResourceId, { value: string; createdAt: number }>()
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options: ResourceStoreOptions = {}) {
     this.root = join(dataDir, "res")
     this.metaRoot = join(dataDir, "res-meta")
     this.indexRoot = join(dataDir, "res-index")
     this.tempRoot = join(dataDir, "res-tmp")
+    this.base64CacheTtlMs = options.base64CacheTtlMs ?? options.cacheTtlMs ?? RES_BASE64_CACHE_TTL
 
     mkdirSyncAll(this.root)
     mkdirSyncAll(this.metaRoot)
@@ -261,6 +269,50 @@ export class ResourceStore {
     }
   }
 
+  // 同步读取并返回 data URL；默认缓存 60 分钟，可用构造函数选项或 ttlMs 覆盖。
+  readBase64(id: ResourceId, ttlMs?: number): string | null {
+    const abs = this.resolveOrThrow(id)
+    const ttl = ttlMs ?? this.base64CacheTtlMs
+    const now = Date.now()
+    const cached = this.base64Cache.get(id)
+    if (cached) {
+      if (now - cached.createdAt < ttl) return cached.value
+      this.base64Cache.delete(id)
+    }
+
+    let st
+    try {
+      st = statSync(abs)
+    } catch (err) {
+      if (isErrno(err, "ENOENT") || isErrno(err, "ENOTDIR")) return null
+      throw err
+    }
+    if (!st.isFile()) return null
+
+    let data: Buffer
+    try {
+      data = readFileSync(abs)
+    } catch (err) {
+      if (isErrno(err, "ENOENT")) return null
+      throw err
+    }
+
+    let mime = "application/octet-stream"
+    try {
+      const raw = readFileSync(this.metaPath(id), "utf8")
+      const parsed = JSON.parse(raw) as ResourceMeta
+      if (parsed && typeof parsed === "object" && typeof parsed.mime === "string" && parsed.mime) {
+        mime = parsed.mime
+      }
+    } catch {
+      // keep default mime
+    }
+
+    const value = `data:${mime};base64,${data.toString("base64")}`
+    this.base64Cache.set(id, { value, createdAt: now })
+    return value
+  }
+
   // 资源不存在 -> null；元数据缺失时由 stat 合成回退元数据。
   async readMeta(id: ResourceId): Promise<ResourceMeta | null> {
     const abs = this.resolveOrThrow(id)
@@ -310,6 +362,7 @@ export class ResourceStore {
         const currentMeta = await this.readMeta(id)
         if (!currentMeta) return null
 
+        this.base64Cache.delete(id)
         await rename(spooled.temp, finalPath)
         const newMeta: ResourceMeta = {
           id,
@@ -342,6 +395,7 @@ export class ResourceStore {
   // 删除正文与元数据，并从当天索引移除该 id；返回是否删除了资源文件。
   async remove(id: ResourceId): Promise<boolean> {
     const finalPath = this.resolveOrThrow(id)
+    this.base64Cache.delete(id)
     return await this.withDayIndex(async (index, today) => {
       let removed = false
       try {

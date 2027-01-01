@@ -593,3 +593,44 @@ test("HTTP client abort mid-upload leaves no files, meta, index or temp", async 
     assert.equal(await store.list().then(l => l.length), 0)
   })
 })
+
+test("readBase64 returns data URL synchronously and caches with configurable ttl", async () => {
+  await withStore(async (store, dir) => {
+    const created = await store.create("pic.png", streamOf("v1"), { mime: "image/png" })
+    const v1Url = `data:image/png;base64,${Buffer.from("v1").toString("base64")}`
+    assert.equal(store.readBase64(created.meta.id), v1Url)
+    assert.equal(store.readBase64("missing/pic.png"), null)
+    assert.throws(() => store.readBase64("../x"), ResourcePathError)
+
+    const abs = join(dir, "res", created.meta.id)
+    await writeFile(abs, "v2")
+    assert.equal(store.readBase64(created.meta.id), v1Url)
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(
+      store.readBase64(created.meta.id, 10),
+      `data:image/png;base64,${Buffer.from("v2").toString("base64")}`
+    )
+
+    await store.update(created.meta.id, streamOf("v3"), { mime: "text/plain" })
+    assert.equal(
+      store.readBase64(created.meta.id),
+      `data:text/plain;base64,${Buffer.from("v3").toString("base64")}`
+    )
+    await store.remove(created.meta.id)
+    assert.equal(store.readBase64(created.meta.id), null)
+  })
+
+  const dir = await mkdtemp(join(tmpdir(), "resource-b64-ttl-"))
+  try {
+    const store = new ResourceStore(dir, { base64CacheTtlMs: 25 })
+    const created = await store.create("ttl.txt", streamOf("first"), { mime: "text/plain" })
+    const abs = join(dir, "res", created.meta.id)
+    assert.ok(store.readBase64(created.meta.id)?.endsWith(Buffer.from("first").toString("base64")))
+    await writeFile(abs, "second")
+    assert.ok(store.readBase64(created.meta.id)?.endsWith(Buffer.from("first").toString("base64")))
+    await new Promise(r => setTimeout(r, 40))
+    assert.ok(store.readBase64(created.meta.id)?.endsWith(Buffer.from("second").toString("base64")))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
