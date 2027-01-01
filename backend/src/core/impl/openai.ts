@@ -78,6 +78,7 @@ export class OpenAIProvider implements ServiceProvider {
     const finish_reason = (choice.finish_reason
       ?? (message.tool_calls?.length ? "tool_calls" : "stop")) as FinishReason
 
+    console.log(result.usage)
     console.log("Completion finish.")
     return { finish_reason, message }
   }

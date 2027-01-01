@@ -3,14 +3,18 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString, Timer, VecModel};
+use slint::{
+    ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString, Timer, VecModel,
+};
 
-use crate::client::content::{ResolvedMessage, http_resource_base_from_url, resolve_content};
 use crate::client::ClientHandle;
+use crate::client::content::{ResolvedMessage, http_base_from_url, resolve_content};
 use crate::client::protocol::{InstanceData, InstanceMessage, path_key};
 use crate::config::{Config, WindowState};
-use crate::{ConversationLine, InstanceWindow};
+use crate::{ComposerUpload, ConversationLine, InstanceWindow};
 
+use super::composer::ComposerState;
+use super::drop::DropState;
 use super::x11::X11;
 use super::{InstanceEvent, InstanceView, Shell, hotkey, placement};
 
@@ -34,7 +38,7 @@ impl InstanceView {
 
         // message 事件先进入这个队列，由 tokio 任务按顺序解析 ContentObject 并加载图片，
         // 再通过 UI event channel 交给主线程。
-        let resource_base = http_resource_base_from_url(&config.connection.url);
+        let resource_base = http_base_from_url(&config.connection.url);
         let (incoming_tx, mut incoming_rx) =
             tokio::sync::mpsc::unbounded_channel::<InstanceMessage>();
         {
@@ -96,6 +100,10 @@ impl InstanceView {
         let compositing = x11.as_ref().map(X11::compositing).unwrap_or(true);
 
         let lines = Rc::new(VecModel::from(Vec::<ConversationLine>::new()));
+        let composer = ComposerState::new();
+        let composer_model = Rc::new(VecModel::from(composer.model_items()));
+        let upload_model = Rc::new(VecModel::from(Vec::<ComposerUpload>::new()));
+        let first_anchor = composer.first_text_anchor();
         ui.set_pet(pet_shell);
         ui.set_active(!pet_shell);
         ui.set_compositing(compositing);
@@ -105,7 +113,14 @@ impl InstanceView {
         ui.set_status_type(SharedString::from(""));
         ui.set_status_message(SharedString::from(""));
         ui.set_error_text(SharedString::from(""));
-        ui.set_draft(SharedString::from(""));
+        ui.set_composer_items(ModelRc::from(composer_model.clone()));
+        ui.set_composer_uploads(ModelRc::from(upload_model.clone()));
+        ui.set_action_icon(crate::icon::cap_icon(20).unwrap_or_default());
+        ui.set_composer_empty(true);
+        ui.set_composer_focused(false);
+        ui.set_composer_focus_item(first_anchor.item);
+        ui.set_composer_focus_offset(first_anchor.offset as i32);
+        ui.set_drop_caret_active(false);
         ui.set_title_text(SharedString::from(format!(
             "inst@{instance}{}",
             if pet_shell { " - pet_shell" } else { "" }
@@ -117,6 +132,10 @@ impl InstanceView {
             // 普通窗：不贴角，交给 WM 摆放
             (480.0, 640.0)
         };
+        if pet_shell {
+            ui.set_pinned_width(width);
+            ui.set_pinned_height(height);
+        }
         ui.window().set_size(LogicalSize::new(width, height));
 
         let margin = config.pet.margin;
@@ -163,6 +182,16 @@ impl InstanceView {
             offsets: Cell::new(offsets),
             hotkey: RefCell::new(None),
             last_sent: RefCell::new(None),
+            composer: RefCell::new(composer),
+            composer_model,
+            upload_model,
+            uploads: RefCell::new(Vec::new()),
+            next_upload_id: Cell::new(1),
+            composer_focused: Cell::new(false),
+            focused_composer_item: Cell::new(None),
+            drag: RefCell::new(DropState::default()),
+            pending_drops: RefCell::new(Vec::new()),
+            last_cursor: Cell::new((0.0, 0.0)),
             self_weak: RefCell::new(Weak::new()),
             pump_timer: Timer::default(),
             auto_passive_timer: Timer::default(),

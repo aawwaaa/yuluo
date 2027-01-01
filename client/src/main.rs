@@ -6,6 +6,7 @@ mod client;
 mod config;
 mod icon;
 mod tray;
+mod utils;
 mod windows;
 
 slint::include_modules!();

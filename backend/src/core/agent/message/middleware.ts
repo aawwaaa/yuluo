@@ -46,7 +46,6 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
       }
       else if (msg instanceof ContextMessageToolCall) {
         if (!lastAssistant) throw new Error("Missing assistant message before tool_call.")
-        lastAssistant.tool_calls ??= []
         lastAssistant.tool_calls!.push({
           id: msg.id,
           type: msg.tool.type,
@@ -63,6 +62,9 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
           })
         }
       }
+    }
+    for (const m of out) {
+      if (m.role == "assistant" && m.tool_calls?.length == 0) delete m.tool_calls
     }
     return [out, props]
   }
@@ -84,7 +86,7 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
           rolename: msg.name,
           refusal: msg.refusal,
           providerMeta: DefaultMessageMiddleware.collectProviderMeta(msg,
-            ["role", "content", "reasoning_content", "name", "refusal"])
+            ["role", "content", "reasoning_content", "name", "refusal", "tool_calls"])
         }))
         for (const tool of msg.tool_calls ?? []) {
           out[0].push(tools[tool.id] = new ContextMessageToolCall(tool.id, {

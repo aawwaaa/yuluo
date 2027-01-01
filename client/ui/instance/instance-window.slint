@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { ConversationLine } from "../models.slint";
+import { ComposerItem, ComposerUpload, ConversationLine } from "../models.slint";
 import { Conversation } from "conversation.slint";
 import { StatusBar } from "status-bar.slint";
 import { Composer } from "composer.slint";
@@ -13,9 +13,27 @@ export component InstanceWindow inherits Window {
     in property <bool> running: false;
     in property <string> status-type: "";
     in property <string> status-message: "";
-    in-out property <string> draft: "";
     in property <string> error-text: "";
     in property <string> title-text: "inst@";
+
+    // 输入框（Composer）的数据由 Rust 端维护。
+    in property <[ComposerItem]> composer-items;
+    in property <[ComposerUpload]> composer-uploads;
+    in property <image> action-icon;
+    in property <bool> composer-empty: true;
+    in property <bool> composer-focused: false;
+    in-out property <int> composer-focus-item: 0;
+    in-out property <int> composer-focus-offset: 0;
+
+    // 拖拽文件悬停时显示在输入框落点的虚线插入符。
+    in property <bool> drop-caret-active: false;
+    in property <length> drop-caret-x: 0px;
+    in property <length> drop-caret-y: 0px;
+    in property <length> drop-caret-height: 20px;
+
+    // 桌宠窗口固定为配置尺寸；普通窗口允许缩放，但保留一个可用下限。
+    in property <length> pinned-width: 0px;
+    in property <length> pinned-height: 0px;
 
     callback send();
     callback drag-window();
@@ -25,11 +43,27 @@ export component InstanceWindow inherits Window {
     callback hotkey-toggle();
     callback scroll-position(bool);
     callback open-res(string);
+    callback composer-item-edited(int, string);
+    callback composer-item-focus(int, bool);
+    callback composer-boundary-backspace(int, int) -> bool;
+    callback composer-boundary-delete(int, int) -> bool;
+    callback composer-boundary-left(int, int) -> bool;
+    callback composer-boundary-right(int, int) -> bool;
+    callback composer-remove-item(int);
+    callback composer-cancel-upload(int);
+    callback composer-item-geometry(int, length, length, length, length);
+    callback composer-pick-files();
+    callback composer-capture();
+    callback composer-fullscreen-capture();
 
     title: title-text;
     no-frame: pet;
     always-on-top: true;
     background: transparent;
+    min-width: root.pet ? root.pinned-width : 260px;
+    min-height: root.pet ? root.pinned-height : 200px;
+    max-width: root.pet ? root.pinned-width : 1000000px;
+    max-height: root.pet ? root.pinned-height : 1000000px;
 
     FocusScope {
         width: 100%;
@@ -86,18 +120,46 @@ export component InstanceWindow inherits Window {
                     active: root.active || !root.pet;
                     status-type: root.status-type;
                     status-message: root.status-message;
-                    open-detail => { root.open-detail(); }
                 }
 
                 Rectangle {
                     clip: true;
-                    height: root.active || !root.pet? composer.preferred-height: 0px;
+                    height: root.active || !root.pet? composer.height: 0px;
 
                     composer := Composer {
                         visible: root.active || !root.pet;
-                        draft <=> root.draft;
-                        activity => { root.activity(); }
+                        items: root.composer-items;
+                        uploads: root.composer-uploads;
+                        action-icon: root.action-icon;
+                        empty: root.composer-empty;
+                        focused: root.composer-focused;
+                        focus-item <=> root.composer-focus-item;
+                        focus-offset <=> root.composer-focus-offset;
                         send => { root.send(); }
+                        activity => { root.activity(); }
+                        item-edited(id, text) => { root.composer-item-edited(id, text); }
+                        item-focus(id, focused) => { root.composer-item-focus(id, focused); }
+                        boundary-backspace(id, offset) => {
+                            return root.composer-boundary-backspace(id, offset);
+                        }
+                        boundary-delete(id, offset) => {
+                            return root.composer-boundary-delete(id, offset);
+                        }
+                        boundary-left(id, offset) => {
+                            return root.composer-boundary-left(id, offset);
+                        }
+                        boundary-right(id, offset) => {
+                            return root.composer-boundary-right(id, offset);
+                        }
+                        remove-item(id) => { root.composer-remove-item(id); }
+                        cancel-upload(id) => { root.composer-cancel-upload(id); }
+                        item-geometry(id, x, y, w, h) => {
+                            root.composer-item-geometry(id, x, y, w, h);
+                        }
+                        pick-files => { root.composer-pick-files(); }
+                        capture => { root.composer-capture(); }
+                        fullscreen-capture => { root.composer-fullscreen-capture(); }
+                        open-detail => { root.open-detail(); }
                     }
                 }
 
@@ -117,9 +179,33 @@ export component InstanceWindow inherits Window {
                 }
             }
         }
+
+        // 拖拽文件的虚线落点（绝对窗口坐标）。
+        if root.drop-caret-active : Rectangle {
+            x: root.drop-caret-x;
+            y: root.drop-caret-y;
+            width: 2px;
+            height: root.drop-caret-height;
+            background: transparent;
+            clip: true;
+
+            for i in 6 : Rectangle {
+                x: 0;
+                y: i * 5px;
+                width: 2px;
+                height: 3px;
+                background: Theme.primary;
+                visible: i * 5px + 3px <= root.drop-caret-height;
+            }
+        }
     }
 
     public function focus-input() { composer.focus-input(); }
     public function clear-input-focus() { composer.clear-input-focus(); }
+    public function focus-composer(item-id: int, offset: int) {
+        root.composer-focus-item = item-id;
+        root.composer-focus-offset = offset;
+        composer.focus-segment();
+    }
     public function scroll-to-bottom() { conversation.scroll-to-bottom(); }
 }

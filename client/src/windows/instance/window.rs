@@ -23,6 +23,24 @@ impl InstanceView {
                         winit::event::WindowEvent::ScaleFactorChanged { .. } => {
                             view.on_scale_changed()
                         }
+                        winit::event::WindowEvent::CursorMoved { position, .. } => {
+                            let scale = view.ui.window().scale_factor().max(0.01);
+                            view.last_cursor
+                                .set((position.x as f32 / scale, position.y as f32 / scale));
+                        }
+                        winit::event::WindowEvent::HoveredFile(_) => {
+                            if view.ui.get_active() {
+                                view.composer_hover_file();
+                            }
+                        }
+                        winit::event::WindowEvent::HoveredFileCancelled => {
+                            view.composer_hover_cancelled();
+                        }
+                        winit::event::WindowEvent::DroppedFile(path) => {
+                            if view.ui.get_active() {
+                                view.composer_drop_file(path.clone());
+                            }
+                        }
                         _ => {}
                     }
                 }

@@ -9,7 +9,7 @@ import { TriggerDispatch } from "../../core/trigger";
 
 type Config = {
   stop: string | null,
-  tools: null | (new (...args: any[]) => TriggerDispatch)[]
+  tools: null | string[]
 }
 
 type Persist = {
@@ -26,15 +26,16 @@ export class ASMSOptimize extends AgentSessionModule<Persist> implements Message
   }
 
   toolsRequired: boolean = false
-  resolver: ResResolver // dep: DefaultMessageMiddleware
+  resResolver: ResResolver // dep: DefaultMessageMiddleware
 
   constructor(s: AgentSession, id: string) {
     super(s, id)
     this._offs = []
-    this.resolver = s.manager.app.res.resolver
-    this.session.event.on("dispatch", (src, _res) => {
-      if (this.moduleConfig.tools?.find(a => src instanceof a))
+    this.resResolver = s.manager.app.res.resolver
+    this.session.event.on("appendMessage", (msg) => {
+      if (this.moduleConfig.tools?.find(a => msg.typeChain().includes(a))) {
         this.toolsRequired = true
+      }
     })
   }
   

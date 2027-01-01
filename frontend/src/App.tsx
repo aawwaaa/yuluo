@@ -32,7 +32,7 @@ export const App: FC<{}> = ({}) => {
 
   useEffect(() => {
     if (opened.current) return
-    openRef("agent", ["agent", "test"])
+    // openRef("agent", ["agent", "test"])
     opened.current = true
   }, [opened])
   

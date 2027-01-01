@@ -79,8 +79,8 @@
     }
 
     & .message {
-      display: grid;
-      grid-template-columns: max-content minmax(0, 1fr);
+      display: flex;
+      flex-direction: column;
       align-items: start;
       column-gap: var(--space-3);
       padding: var(--space-2) var(--space-3);
@@ -90,11 +90,12 @@
       border-radius: var(--radius-sm);
 
       /* role 标签占左侧标签列，其余内容全部堆在右侧内容列 */
-      & > .role {
-        grid-area: 1 / 1 / 2 / 2;
+      & > .message-header {
+        display: flex;
+        flex-direction: row;
+        gap: var(--space-5);
       }
-      & > :not(.role) {
-        grid-column: 2;
+      & > :not(.message-header) {
         min-inline-size: 0;
       }
 
@@ -145,6 +146,7 @@
         padding: var(--space-2);
         border: 1px dashed var(--color-border-light);
         border-radius: var(--radius-sm);
+        width: 100%;
 
         & .tool-call-id {
           font-size: var(--text-xs);

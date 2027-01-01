@@ -5,7 +5,6 @@ export component StatusBar inherits Rectangle {
     in property <bool> active: true;
     in property <string> status-type: "";
     in property <string> status-message: "";
-    callback open-detail();
 
     height: 24px;
 
@@ -42,26 +41,6 @@ export component StatusBar inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
             visible: root.status-type != "" || root.status-message != "";
-        }
-
-        Rectangle {
-            width: detail-text.preferred-width + 4px;
-            height: 18px;
-
-            detail-text := Text {
-                text: "Detail";
-                color: Theme.primary-light;
-                font-size: Theme.text-xs;
-                width: 100%;
-                height: 100%;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                visible: root.active;
-            }
-
-            TouchArea {
-                clicked => { root.open-detail(); }
-            }
         }
     }
 }

@@ -49,9 +49,9 @@ fn make_part(part: &ResolvedPart) -> ContentPart {
             reference,
             image,
         } => {
-            let image = image
-                .as_ref()
-                .and_then(|image| Image::load_from_data(&image.bytes, image.format.as_deref()).ok());
+            let image = image.as_ref().and_then(|image| {
+                Image::load_from_data(&image.bytes, image.format.as_deref()).ok()
+            });
             let has_image = image.is_some();
 
             ContentPart {

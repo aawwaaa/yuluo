@@ -3,7 +3,6 @@ import { ServerApp } from "../core/app"
 import { Instance } from "../core/inst"
 import { loadPrompt } from "../core/prompt"
 import { ServiceProvider } from "../core/provider"
-import { UserMessageTriggerDispatch } from "../core/trigger"
 import { ASMContext, CTX } from "../modules/context.as/context"
 import { IMEmotion } from "../modules/emotion.i/emotion"
 import { IMIdentity } from "../modules/identity.i/identity"
@@ -14,7 +13,7 @@ import { ASMSOptimize } from "../modules/soptimize.as/soptimize"
 function instConf(inst: Instance) {
   const id = inst.id
   inst.agent.moduleDef({
-    "soptimize": (a) => new ASMContext(a, "soptimize").init(),
+    "soptimize": (a) => new ASMSOptimize(a, "soptimize").init(),
     "ctx": (a) => new ASMContext(a, "ctx").init()
   })
   inst.moduleDef({
@@ -44,7 +43,7 @@ function instConf(inst: Instance) {
 
   inst.agent.primary(ASMSOptimize).config({
     stop: "~~fin",
-    tools: [UserMessageTriggerDispatch]
+    tools: ["user"]
   })
   inst.agent.primary(ASMContext)
     .add(() => [new ContextMessageInstruct().with({
@@ -60,6 +59,7 @@ export function instLinghe(app: ServerApp, provider: ServiceProvider) {
     inst.agent.props.temperature = 1.2
   })!
   instConf(inst)
+  inst.sync()
 
   return inst
 }

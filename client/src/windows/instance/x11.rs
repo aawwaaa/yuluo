@@ -128,6 +128,18 @@ impl X11 {
         }
     }
 
+    /// 当前指针相对于指定窗口的位置（物理像素）。
+    pub fn pointer_in_window(&self, window: Window) -> Option<(i32, i32)> {
+        let pointer = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        let translated = self
+            .conn
+            .translate_coordinates(self.root, window, pointer.root_x, pointer.root_y)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some((translated.dst_x as i32, translated.dst_y as i32))
+    }
+
     pub fn window_exists(&self, window: u32) -> bool {
         self.conn
             .get_window_attributes(window)

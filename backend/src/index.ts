@@ -89,9 +89,9 @@ async function main() {
     else console.log("Listen 5172.")
   })
 
-  const agent = app.agent.default("test")
+  // const agent = app.agent.default("test")
 
-  agent.init(deepseek)
+  // agent.init(deepseek)
   // agent.tools = [ testTool ]
 
   // agent.appendMessage({
@@ -100,21 +100,21 @@ async function main() {
   // })
   // await agent.next()
 
-  // const inst = instLinghe(app, deepseek)
+  const inst = instLinghe(app, deepseek)
 
   app.inst.sync()
 
   const repl = start({
     prompt: "yuluo> "
   })
-  // const m = inst.primary(IMMemory)
+  const m = inst.primary(IMMemory)
   Object.assign(repl.context, {
-    agent
-    // app, inst, IMPrompt, ASMContext, IMIdentity, IMEmotion, IMMemory, loadPrompt, m,
-    // memt: async () => await m.createMemorize().promise,
-    // memd: (id: string) => m.delete(id),
-    // memc: async () => await m.createCompact(),
-    // extractContext
+    // agent
+    app, inst, IMPrompt, ASMContext, IMIdentity, IMEmotion, IMMemory, loadPrompt, m,
+    memt: async () => await m.createMemorize().promise,
+    memd: (id: string) => m.delete(id),
+    memc: async () => await m.createCompact(),
+    extractContext
   })
 }
 

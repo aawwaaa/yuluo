@@ -11,15 +11,9 @@ export function api(app: ServerApp) {
 
   api.use(resourceApi(app))
 
-  let client: Client | null = null;
-
   api.ws("/ws", (ws) => {
     console.log("conn!")
-    if (!client) {
-      client = new Client(ws, app.root)
-    } else {
-      client.replace(ws)
-    }
+    new Client(ws, app.root)
   })
 
   return api

@@ -2,6 +2,28 @@ export enum InstanceRole { user, instance, info, other }
 
 export enum ContentPartKind { text, external }
 
+export enum ComposerItemKind { text, image, file }
+
+export struct ComposerItem {
+    id: int,
+    kind: ComposerItemKind,
+    // text 段的内容
+    text: string,
+    // image / file 附件
+    name: string,
+    resource: string,
+    picture: image,
+    has-image: bool,
+    uploading: bool,
+}
+
+export struct ComposerUpload {
+    id: int,
+    name: string,
+    // 0.0 - 1.0
+    progress: float,
+}
+
 export struct ContentPart {
     kind: ContentPartKind,
     // text

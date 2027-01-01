@@ -1,16 +1,17 @@
 //! 后端事件通道：连接状态、实例数据与消息的渲染，以及用户发送。
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
-use serde_json::Value;
-use slint::{Model, SharedString, TimerMode};
+use slint::{Model, SharedString, Timer, TimerMode};
 
 use crate::InstanceRole;
 use crate::client::content::ResolvedMessage;
 use crate::client::protocol::InstanceData;
 
+use super::composer::ComposerAnchor;
 use super::{InstanceEvent, InstanceView, model};
 
 impl InstanceView {
@@ -36,6 +37,7 @@ impl InstanceView {
         drop(events);
 
         self.expire_lines();
+        self.pump_composer_drop();
 
         let scroll_retries = self.scroll_retries.get();
         if scroll_retries > 0 {
@@ -56,13 +58,41 @@ impl InstanceView {
             InstanceEvent::Data(data) => self.apply_data(data),
             InstanceEvent::Message(message) => self.append_message(&message),
             InstanceEvent::SendError(message) => {
-                if self.ui.get_draft().is_empty()
-                    && let Some(text) = self.last_sent.borrow().clone()
-                {
-                    self.ui.set_draft(SharedString::from(text));
+                let composer_empty = self.composer.borrow().is_empty();
+                if composer_empty && let Some(snapshot) = self.last_sent.borrow().clone() {
+                    self.restore_composer(snapshot);
                 }
                 self.show_error(format!("发送失败：{message}"));
             }
+            InstanceEvent::FilesPicked { paths, anchor } => {
+                self.insert_picked_files(paths, anchor);
+            }
+            InstanceEvent::FilePickerFailed(message) => {
+                self.show_error(format!("选择文件失败：{message}"));
+            }
+            InstanceEvent::UploadPreview {
+                upload_id,
+                bytes,
+                format,
+            } => {
+                self.handle_upload_preview(upload_id, &bytes, format.as_deref());
+            }
+            InstanceEvent::UploadProgress {
+                upload_id,
+                progress,
+            } => {
+                self.handle_upload_progress(upload_id, progress);
+            }
+            InstanceEvent::UploadFinished { upload_id, result } => {
+                self.handle_upload_finished(upload_id, result);
+            }
+        }
+    }
+
+    fn insert_picked_files(&self, paths: Vec<PathBuf>, anchor: ComposerAnchor) {
+        let mut anchor = anchor;
+        for path in paths {
+            anchor = self.start_upload(path, anchor);
         }
     }
 
@@ -114,11 +144,25 @@ impl InstanceView {
         }
     }
 
-    pub(super) fn on_send(&self) {
-        let text = self.ui.get_draft().to_string();
-        *self.last_sent.borrow_mut() = Some(text.clone());
+    pub(super) fn on_send(self: &Rc<Self>) {
+        if self.has_uploads() {
+            return;
+        }
+        let Some(content) = self.composer.borrow().build_content() else {
+            return;
+        };
+        let focus = self.current_composer_focus();
+        let snapshot = self.composer.borrow().snapshot(focus);
+        *self.last_sent.borrow_mut() = Some(snapshot);
 
-        let future = self.bus.invoke("message", vec![Value::String(text)]);
+        let args = match serde_json::to_value(&content) {
+            Ok(value) => vec![value],
+            Err(err) => {
+                self.show_error(format!("构造消息失败：{err}"));
+                return;
+            }
+        };
+        let future = self.bus.invoke("message", args);
         let tx = self.events_tx.clone();
         self.runtime.spawn(async move {
             if let Err(message) = future.await {
@@ -126,8 +170,18 @@ impl InstanceView {
             }
         });
 
-        self.ui.set_draft(SharedString::from(""));
-        self.ui.invoke_focus_input();
+        // 先清空状态；模型更新延后到当前 TextInput 回调之外，避免替换正在执行的条目子树。
+        self.composer.borrow_mut().clear();
+        self.update_composer_empty();
+        let weak = Rc::downgrade(self);
+        Timer::single_shot(Duration::ZERO, move || {
+            if let Some(view) = weak.upgrade() {
+                view.rebuild_composer_model();
+                let anchor = view.composer.borrow().first_text_anchor();
+                view.focus_composer_at(anchor);
+            }
+        });
+
         self.stick_to_bottom.set(true);
         self.scroll_retries.set(3);
         self.note_activity();

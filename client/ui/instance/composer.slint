@@ -1,78 +1,481 @@
 import { Theme } from "../theme.slint";
+import { ComposerItem, ComposerItemKind, ComposerUpload } from "../models.slint";
 
-export component Composer inherits Rectangle {
-    in-out property <string> draft;
-    callback send();
-    callback activity();
+// 上传中的文件：文件名 + 取消按钮，下面一条进度条。
+component UploadRow inherits Rectangle {
+    in property <ComposerUpload> upload;
+    callback cancel(int);
 
-    height: 48px;
+    height: 34px;
+    width: 100%;
 
-    HorizontalLayout {
-        padding: 8px;
-        spacing: 6px;
-        cross-axis-alignment: center;
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing: 4px;
 
-        input-area := Rectangle {
-            horizontal-stretch: 1;
-            height: 32px;
-            background: Theme.bg-elevated;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: input.has-focus ? Theme.primary : Theme.border;
+        HorizontalLayout {
+            spacing: 4px;
+            cross-axis-alignment: center;
 
-            // 点在留白/占位符上也能聚焦输入框
-            TouchArea {
-                clicked => { input.focus(); }
-            }
-
-            input := TextInput {
-                x: 8px;
-                width: parent.width - 16px;
-                height: parent.height;
-                vertical-alignment: center;
-                text <=> root.draft;
+            Text {
+                text: root.upload.name;
                 color: Theme.text;
-                font-size: Theme.text-sm;
-                single-line: true;
-                selection-background-color: Theme.primary;
-                selection-foreground-color: Theme.text-inverse;
-                edited => { root.activity(); }
-                accepted => { root.send(); }
+                font-size: Theme.text-xs;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
             }
 
-            if root.draft == "" : Text {
-                x: 8px;
-                width: parent.width - 16px;
-                height: parent.height;
-                vertical-alignment: center;
-                text: "Type message here...";
-                color: Theme.text-muted;
-                font-size: Theme.text-sm;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                background: close-touch.has-hover || close-touch.pressed
+                    ? Theme.primary.with-alpha(0.15)
+                    : transparent;
+                border-radius: Theme.radius-sm;
+
+                Text {
+                    text: "×";
+                    width: 100%;
+                    height: 100%;
+                    color: Theme.primary;
+                    font-size: Theme.text-sm;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                close-touch := TouchArea {
+                    clicked => { root.cancel(root.upload.id); }
+                    mouse-cursor: MouseCursor.pointer;
+                }
             }
         }
 
-        // send-button := Rectangle {
-        //     width: 60px;
-        //     height: 32px;
-        //     background: send-area.pressed ? Theme.primary-dark : Theme.primary;
-        //     border-radius: Theme.radius-md;
+        bar := Rectangle {
+            height: 4px;
+            width: 100%;
+            background: Theme.surface;
+            border-radius: 2px;
+            clip: true;
 
-        //     Text {
-        //         width: 100%;
-        //         height: 100%;
-        //         vertical-alignment: center;
-        //         horizontal-alignment: center;
-        //         text: "发送";
-        //         color: Theme.text-inverse;
-        //         font-size: Theme.text-sm;
-        //     }
+            Rectangle {
+                width: max(0px, min(bar.width, bar.width * root.upload.progress));
+                height: 100%;
+                background: Theme.primary;
+                border-radius: 2px;
+            }
+        }
+    }
+}
 
-        //     send-area := TouchArea {
-        //         clicked => { root.send(); }
-        //     }
-        // }
+// 文本里的附件占位：文件显示为蓝色的 [File:name.ext]。
+component InlineFileChip inherits Rectangle {
+    in property <ComposerItem> item;
+    callback remove(int);
+
+    height: 20px;
+    width: chip-layout.preferred-width;
+    background: transparent;
+
+    chip-layout := HorizontalLayout {
+        spacing: 2px;
+        cross-axis-alignment: center;
+
+        Text {
+            text: "[File:" + root.item.name + "]";
+            color: Theme.primary;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            opacity: root.item.uploading ? 0.55 : 1.0;
+            overflow: elide;
+            width: min(self.preferred-width, 160px);
+        }
+
+        Rectangle {
+            width: 14px;
+            height: 16px;
+            background: remove-touch.has-hover || remove-touch.pressed
+                ? Theme.primary.with-alpha(0.15)
+                : transparent;
+            border-radius: Theme.radius-sm;
+
+            Text {
+                text: "×";
+                width: 100%;
+                height: 100%;
+                color: Theme.primary;
+                font-size: Theme.text-xs;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            remove-touch := TouchArea {
+                clicked => { root.remove(root.item.id); }
+                mouse-cursor: MouseCursor.pointer;
+            }
+        }
+    }
+}
+
+// 文本里的图片占位：缩略图 + 文件名。
+component InlineImageChip inherits Rectangle {
+    in property <ComposerItem> item;
+    callback remove(int);
+
+    height: 24px;
+    width: chip-layout.preferred-width;
+    background: Theme.primary.with-alpha(0.12);
+    border-width: 1px;
+    border-color: Theme.primary.with-alpha(root.item.uploading ? 0.5 : 0.9);
+    border-radius: Theme.radius-md;
+
+    chip-layout := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 2px;
+        spacing: 4px;
+        cross-axis-alignment: center;
+
+        if root.item.has-image : Image {
+            source: root.item.picture;
+            width: 18px;
+            height: 18px;
+            image-fit: cover;
+        }
+        if !root.item.has-image : Rectangle {
+            width: 18px;
+            height: 18px;
+            background: Theme.primary.with-alpha(0.18);
+            border-radius: Theme.radius-sm;
+
+            Text {
+                text: "IMG";
+                width: 100%;
+                height: 100%;
+                color: Theme.primary;
+                font-size: 8px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: root.item.name;
+            color: Theme.primary;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            opacity: root.item.uploading ? 0.55 : 1.0;
+            overflow: elide;
+            width: min(self.preferred-width, 120px);
+        }
+
+        Rectangle {
+            width: 14px;
+            height: 16px;
+            background: remove-touch.has-hover || remove-touch.pressed
+                ? Theme.primary.with-alpha(0.15)
+                : transparent;
+            border-radius: Theme.radius-sm;
+
+            Text {
+                text: "×";
+                width: 100%;
+                height: 100%;
+                color: Theme.primary;
+                font-size: Theme.text-xs;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            remove-touch := TouchArea {
+                clicked => { root.remove(root.item.id); }
+                mouse-cursor: MouseCursor.pointer;
+            }
+        }
+    }
+}
+
+// 输入框：文本与图片/文件附件按顺序内联排列。
+// 消息发送时由 Rust 端按顺序拼成 protcol 的 ContentObject。
+export component Composer inherits Rectangle {
+    in property <[ComposerItem]> items;
+    in property <[ComposerUpload]> uploads;
+    in property <image> action-icon;
+    in property <bool> empty: true;
+    in property <bool> focused: false;
+    in-out property <int> focus-item: 0;
+    in-out property <int> focus-offset: 0;
+
+    callback send();
+    callback activity();
+    callback item-edited(int, string);
+    callback item-focus(int, bool);
+    callback boundary-backspace(int, int) -> bool;
+    callback boundary-delete(int, int) -> bool;
+    callback boundary-left(int, int) -> bool;
+    callback boundary-right(int, int) -> bool;
+    callback remove-item(int);
+    callback cancel-upload(int);
+    callback item-geometry(int, length, length, length, length);
+    callback pick-files();
+    callback capture();
+    callback fullscreen-capture();
+    callback open-detail();
+
+    property <int> focus-token: 0;
+    property <int> clear-token: 0;
+
+    width: 100%;
+    height: body.preferred-height;
+
+    body := VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+
+        // 上传中的文件显示在输入框上方。
+        if root.uploads.length > 0 : VerticalLayout {
+            spacing: 2px;
+
+            for upload in root.uploads : UploadRow {
+                upload: upload;
+                cancel(id) => { root.cancel-upload(id); }
+            }
+        }
+
+        input-box := Rectangle {
+            width: 100%;
+            height: max(34px, input-row.preferred-height + 8px);
+            background: Theme.bg-elevated;
+            border-width: 1px;
+            border-color: root.focused ? Theme.primary : Theme.border;
+            border-radius: Theme.radius-md;
+            clip: true;
+
+            // 点输入框空白处或附件空白处也聚焦到当前文本段。
+            TouchArea {
+                clicked => { root.focus-segment(); }
+                mouse-cursor: MouseCursor.text;
+            }
+
+            input-row := HorizontalLayout {
+                min-width: 0px;
+                padding-left: 8px;
+                padding-right: 4px;
+                spacing: 4px;
+                cross-axis-alignment: center;
+
+                flow := FlexboxLayout {
+                    min-width: 0px;
+                    horizontal-stretch: 1;
+                    flex-direction: row;
+                    flex-wrap: wrap;
+                    alignment: start;
+                    cross-axis-alignment: center;
+                    spacing: 4px;
+
+                    for item in root.items : Rectangle {
+                        width: segment-layout.preferred-width;
+                        height: segment-layout.preferred-height;
+                        clip: true;
+
+                        segment-layout := HorizontalLayout {
+                            min-width: 0px;
+                            spacing: 0px;
+                            alignment: start;
+                            cross-axis-alignment: center;
+
+                            if item.kind == ComposerItemKind.text : TextInput {
+                                property <int> observed-focus-token: root.focus-token;
+                                property <int> observed-clear-token: root.clear-token;
+                                text: item.text;
+                                color: Theme.text;
+                                font-size: Theme.text-sm;
+                                single-line: true;
+                                min-width: 2px;
+                                horizontal-stretch: 0;
+                                height: 20px;
+                                vertical-alignment: center;
+                                selection-background-color: Theme.primary;
+                                selection-foreground-color: Theme.text-inverse;
+
+                                edited => {
+                                    root.item-edited(item.id, self.text);
+                                    root.focus-offset = self.cursor-position-byte-offset;
+                                    root.activity();
+                                }
+
+                                accepted => {
+                                    // 有文件还在上传时不能按 Enter 发送。
+                                    if (root.uploads.length == 0) {
+                                        root.send();
+                                    }
+                                }
+
+                                key-pressed(event) => {
+                                    if (!self.has-selection) {
+                                        if (event.text == Key.Backspace) {
+                                            if (root.boundary-backspace(item.id, self.cursor-position-byte-offset)) {
+                                                return accept;
+                                            }
+                                        } else if (event.text == Key.Delete) {
+                                            if (root.boundary-delete(item.id, self.cursor-position-byte-offset)) {
+                                                return accept;
+                                            }
+                                        } else if (event.text == Key.LeftArrow) {
+                                            if (root.boundary-left(item.id, self.cursor-position-byte-offset)) {
+                                                return accept;
+                                            }
+                                        } else if (event.text == Key.RightArrow) {
+                                            if (root.boundary-right(item.id, self.cursor-position-byte-offset)) {
+                                                return accept;
+                                            }
+                                        }
+                                    }
+                                    reject
+                                }
+
+                                changed has-focus => {
+                                    if (self.has-focus) {
+                                        root.focus-item = item.id;
+                                        root.focus-offset = self.cursor-position-byte-offset;
+                                    }
+                                    root.item-focus(item.id, self.has-focus);
+                                }
+
+                                changed cursor-position-byte-offset => {
+                                    if (self.has-focus) {
+                                        root.focus-offset = self.cursor-position-byte-offset;
+                                    }
+                                }
+
+                                init => {
+                                    if (root.focus-token > 0 && item.id == root.focus-item) {
+                                        self.focus();
+                                        self.set-selection-offsets(root.focus-offset, root.focus-offset);
+                                    }
+                                }
+
+                                changed observed-focus-token => {
+                                    if (item.id == root.focus-item) {
+                                        self.focus();
+                                        self.set-selection-offsets(root.focus-offset, root.focus-offset);
+                                    }
+                                }
+
+                                changed observed-clear-token => {
+                                    if (self.has-focus) {
+                                        self.clear-focus();
+                                    }
+                                }
+                            }
+
+                            if item.kind == ComposerItemKind.image : InlineImageChip {
+                                item: item;
+                                remove(id) => { root.remove-item(id); }
+                            }
+
+                            if item.kind == ComposerItemKind.file : InlineFileChip {
+                                item: item;
+                                remove(id) => { root.remove-item(id); }
+                            }
+                        }
+
+                        // 拖拽落点与插入位置依赖每段的窗口坐标。
+                        changed absolute-position => {
+                            root.item-geometry(
+                                item.id,
+                                self.absolute-position.x,
+                                self.absolute-position.y,
+                                self.width,
+                                self.height
+                            );
+                        }
+                        changed width => {
+                            root.item-geometry(
+                                item.id,
+                                self.absolute-position.x,
+                                self.absolute-position.y,
+                                self.width,
+                                self.height
+                            );
+                        }
+                        changed height => {
+                            root.item-geometry(
+                                item.id,
+                                self.absolute-position.x,
+                                self.absolute-position.y,
+                                self.width,
+                                self.height
+                            );
+                        }
+                    }
+                }
+
+                // 右侧功能按钮：单击留占位方法；右键弹出菜单。
+                function-area := Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: Theme.radius-md;
+                    background: function-touch.pressed
+                        ? Theme.primary.with-alpha(0.2)
+                        : (function-touch.has-hover ? Theme.primary.with-alpha(0.1) : transparent);
+
+                    Image {
+                        source: root.action-icon;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 20px;
+                        height: 20px;
+                        image-fit: contain;
+                    }
+
+                    ContextMenuArea {
+                        Menu {
+                            MenuItem {
+                                title: "全屏捕获";
+                                activated => { root.fullscreen-capture(); }
+                            }
+                            MenuItem {
+                                title: "插入文件";
+                                activated => { root.pick-files(); }
+                            }
+                            MenuItem {
+                                title: "Detail";
+                                activated => { root.open-detail(); }
+                            }
+                        }
+
+                        function-touch := TouchArea {
+                            clicked => { root.capture(); }
+                            mouse-cursor: MouseCursor.pointer;
+                        }
+                    }
+                }
+            }
+
+            if root.empty : Text {
+                x: 8px;
+                width: parent.width - 44px;
+                height: parent.height;
+                text: "Type message here...";
+                color: Theme.text-muted;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+            }
+        }
     }
 
-    public function focus-input() { input.focus(); }
-    public function clear-input-focus() { input.clear-focus(); }
+    public function focus-input() {
+        root.focus-token += 1;
+    }
+
+    public function focus-segment() {
+        root.focus-token += 1;
+    }
+
+    public function clear-input-focus() {
+        root.clear-token += 1;
+    }
 }

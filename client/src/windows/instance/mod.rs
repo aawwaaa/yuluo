@@ -13,6 +13,8 @@
 
 mod activation;
 mod callbacks;
+mod composer;
+mod drop;
 mod events;
 mod expiry;
 mod hotkey;
@@ -20,10 +22,12 @@ mod lifecycle;
 mod model;
 mod pet;
 mod placement;
+mod uploads;
 mod window;
 mod x11;
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::{Receiver, Sender};
 
@@ -33,7 +37,7 @@ use crate::client::content::ResolvedMessage;
 use crate::client::protocol::InstanceData;
 use crate::client::{ClientBus, Subscription};
 use crate::config::{Config, WindowState};
-use crate::{ConversationLine, InstanceWindow};
+use crate::{ComposerItem, ComposerUpload, ConversationLine, InstanceWindow};
 
 use placement::Rect;
 use x11::X11;
@@ -45,6 +49,24 @@ enum InstanceEvent {
     Data(InstanceData),
     Message(ResolvedMessage),
     SendError(String),
+    FilesPicked {
+        paths: Vec<PathBuf>,
+        anchor: composer::ComposerAnchor,
+    },
+    FilePickerFailed(String),
+    UploadPreview {
+        upload_id: i32,
+        bytes: Vec<u8>,
+        format: Option<String>,
+    },
+    UploadProgress {
+        upload_id: i32,
+        progress: f32,
+    },
+    UploadFinished {
+        upload_id: i32,
+        result: Result<String, crate::client::resource::UploadError>,
+    },
 }
 
 /// Instance 窗口的两种形态。
@@ -86,7 +108,17 @@ pub struct InstanceView {
     work: RefCell<Option<Rect>>,
     offsets: Cell<(i32, i32)>,
     hotkey: RefCell<Option<hotkey::Hotkey>>,
-    last_sent: RefCell<Option<String>>,
+    last_sent: RefCell<Option<composer::ComposerSnapshot>>,
+    composer: RefCell<composer::ComposerState>,
+    composer_model: Rc<VecModel<ComposerItem>>,
+    upload_model: Rc<VecModel<ComposerUpload>>,
+    uploads: RefCell<Vec<uploads::UploadEntry>>,
+    next_upload_id: Cell<i32>,
+    composer_focused: Cell<bool>,
+    focused_composer_item: Cell<Option<i32>>,
+    drag: RefCell<drop::DropState>,
+    pending_drops: RefCell<Vec<PathBuf>>,
+    last_cursor: Cell<(f32, f32)>,
     self_weak: RefCell<Weak<InstanceView>>,
     pump_timer: Timer,
     auto_passive_timer: Timer,

@@ -3,15 +3,13 @@
 //! `external` 的图片在 tokio 工作线程里读取/下载为字节，UI 线程再交给 Slint
 //! 解码成 `Image`，这样不会在 UI 线程做网络 I/O。
 
-use std::time::Duration;
-
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-
+use super::http;
 use super::protocol::ContentObject;
+use super::resource;
+
+pub use super::http::http_base_from_url;
 
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct ResolvedImage {
@@ -39,31 +37,6 @@ pub struct ResolvedMessage {
     pub parts: Vec<ResolvedPart>,
 }
 
-/// 把连接 URL 的 origin 转成 HTTP 地址：`ws://host:port/...` → `http://host:port`。
-pub fn http_base_from_url(url: &str) -> Option<String> {
-    let (scheme, rest) = if let Some(rest) = url.strip_prefix("ws://") {
-        ("http", rest)
-    } else if let Some(rest) = url.strip_prefix("wss://") {
-        ("https", rest)
-    } else if let Some(rest) = url.strip_prefix("http://") {
-        ("http", rest)
-    } else if let Some(rest) = url.strip_prefix("https://") {
-        ("https", rest)
-    } else {
-        return None;
-    };
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.is_empty() {
-        return None;
-    }
-    Some(format!("{scheme}://{authority}"))
-}
-
-pub fn http_resource_base_from_url(url: &str) -> Option<String> {
-    let url = http_base_from_url(url);
-    url.map(|url| format!("{url}/api/res"))
-}
-
 /// 把 external 的 `res` 解析成浏览器可直接打开的 URL。
 ///
 /// 已经是完整 URL 的原样返回；`/path` 和相对路径按前端 `<img src>` 的规则
@@ -84,10 +57,7 @@ pub fn resolve_resource_url(res: &str, base_url: Option<&str>) -> String {
 }
 
 /// 递归展开数组/空内容，加载 external 图片，得到按顺序排列的渲染片段。
-pub async fn resolve_content(
-    content: &ContentObject,
-    base_url: Option<&str>,
-) -> Vec<ResolvedPart> {
+pub async fn resolve_content(content: &ContentObject, base_url: Option<&str>) -> Vec<ResolvedPart> {
     let mut flat = Vec::new();
     flatten(content, &mut flat);
 
@@ -110,10 +80,12 @@ pub async fn resolve_content(
                 ..
             } => {
                 let icon = icon.as_deref().filter(|icon| !icon.is_empty());
+                let resource_source = resource.as_deref().filter(|res| !res.is_empty());
                 let image = if subtype == "image" {
-                    match icon {
-                        Some(res) => load_image(res, base_url).await,
-                        None => None,
+                    match (resource_source, icon) {
+                        (Some(res), _) => load_image(res, true, base_url).await,
+                        (None, Some(icon)) => load_image(icon, false, base_url).await,
+                        (None, None) => None,
                     }
                 } else {
                     None
@@ -146,46 +118,60 @@ fn flatten<'a>(content: &'a ContentObject, out: &mut Vec<&'a ContentObject>) {
     }
 }
 
-async fn load_image(res: &str, base_url: Option<&str>) -> Option<ResolvedImage> {
-    if res.starts_with("data:") {
-        let (bytes, format) = decode_data_uri(res)?;
+async fn load_image(
+    source: &str,
+    is_resource: bool,
+    base_url: Option<&str>,
+) -> Option<ResolvedImage> {
+    if source.starts_with("data:") {
+        let (bytes, format) = decode_data_uri(source)?;
         return Some(ResolvedImage { bytes, format });
     }
 
-    if let Some(path) = res.strip_prefix("file://") {
+    if let Some(path) = source.strip_prefix("file://") {
         return read_local_image(&percent_decode_string(path));
     }
 
-    if res.starts_with("http://") {
-        let (bytes, format) = fetch_http(res).await?;
+    if source.starts_with("http://") {
+        let (bytes, format) = fetch_http(source).await?;
         return Some(ResolvedImage {
             bytes,
-            format: format.or_else(|| format_from_path(res)),
+            format: format.or_else(|| format_from_path(source)),
         });
     }
 
-    if res.starts_with("https://") {
+    if source.starts_with("https://") {
         // 连接层目前使用明文 ws/http，没有 TLS 客户端依赖。
         return None;
     }
 
+    // `res` 是资源 id，必须走 `/api/res/<逐段编码>`；`icon` 只按旧规则解析。
+    if is_resource {
+        let base = base_url?;
+        let url = resource::resource_url(base, source);
+        if !url.starts_with("http://") {
+            return None;
+        }
+        let (bytes, format) = fetch_http(&url).await?;
+        return Some(ResolvedImage {
+            bytes,
+            format: format.or_else(|| format_from_path(source)),
+        });
+    }
+
     // 兼容直接给出本地路径的情况；失败后再按前端 `<img src>` 的规则
     // 解析为后端同源 URL。
-    if let Some(image) = read_local_image(res) {
+    if let Some(image) = read_local_image(source) {
         return Some(image);
     }
 
     let base = base_url?;
-    let url = if res.starts_with('/') {
-        format!("{base}{res}")
-    } else {
-        format!("{base}/{res}")
-    };
+    let url = resolve_resource_url(source, Some(base));
     if url.starts_with("http://") {
         let (bytes, format) = fetch_http(&url).await?;
         return Some(ResolvedImage {
             bytes,
-            format: format.or_else(|| format_from_path(res)),
+            format: format.or_else(|| format_from_path(source)),
         });
     }
     None
@@ -203,145 +189,17 @@ fn read_local_image(path: &str) -> Option<ResolvedImage> {
 }
 
 async fn fetch_http(url: &str) -> Option<(Vec<u8>, Option<String>)> {
-    let rest = url.strip_prefix("http://")?;
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..authority_end];
-    let path = if authority_end < rest.len() && rest[authority_end..].starts_with('/') {
-        &rest[authority_end..]
-    } else {
-        "/"
-    };
-    let (host, port) = split_host_port(authority)?;
-
-    let mut stream = match tokio::time::timeout(
-        HTTP_TIMEOUT,
-        TcpStream::connect((host.as_str(), port)),
-    )
-    .await
-    {
-        Ok(Ok(stream)) => stream,
-        _ => return None,
-    };
-    let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nAccept: image/*,*/*\r\n\r\n"
-    );
-    if !matches!(
-        tokio::time::timeout(HTTP_TIMEOUT, stream.write_all(request.as_bytes())).await,
-        Ok(Ok(()))
-    ) {
-        return None;
-    }
-
-    let mut raw = Vec::new();
-    let mut buffer = [0u8; 8192];
-    loop {
-        let read = match tokio::time::timeout(HTTP_TIMEOUT, stream.read(&mut buffer)).await {
-            Ok(Ok(read)) => read,
-            _ => return None,
-        };
-        if read == 0 {
-            break;
-        }
-        raw.extend_from_slice(&buffer[..read]);
-        if raw.len() > MAX_IMAGE_BYTES + 64 * 1024 {
-            return None;
-        }
-    }
-    parse_http_response(&raw)
-}
-
-fn split_host_port(authority: &str) -> Option<(String, u16)> {
-    if let Some(rest) = authority.strip_prefix('[') {
-        let end = rest.find(']')?;
-        let host = rest[..end].to_string();
-        let port = rest[end + 1..]
-            .strip_prefix(':')
-            .and_then(|port| port.parse().ok())
-            .unwrap_or(80);
-        return Some((host, port));
-    }
-    if let Some((host, port)) = authority.rsplit_once(':') {
-        if !host.contains(':') {
-            return Some((host.to_string(), port.parse().ok()?));
-        }
-    }
-    Some((authority.to_string(), 80))
-}
-
-fn parse_http_response(raw: &[u8]) -> Option<(Vec<u8>, Option<String>)> {
-    let header_end = find_bytes(raw, b"\r\n\r\n")?;
-    let header = std::str::from_utf8(&raw[..header_end]).ok()?;
-    let mut lines = header.split("\r\n");
-    let status = lines.next()?;
-    if status.split_whitespace().nth(1) != Some("200") {
-        return None;
-    }
-
-    let mut content_length = None;
-    let mut chunked = false;
-    let mut content_type = None;
-    for line in lines {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        let name = name.trim().to_ascii_lowercase();
-        let value = value.trim();
-        match name.as_str() {
-            "content-length" => content_length = value.parse::<usize>().ok(),
-            "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
-            "content-type" => content_type = Some(value.to_string()),
-            _ => {}
-        }
-    }
-
-    let body = &raw[header_end + 4..];
-    let bytes = if chunked {
-        decode_chunked(body)?
-    } else if let Some(length) = content_length {
-        if body.len() < length || length > MAX_IMAGE_BYTES {
-            return None;
-        }
-        body[..length].to_vec()
-    } else {
-        body.to_vec()
-    };
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+    let response = http::get(url, MAX_IMAGE_BYTES).await.ok()?;
+    if response.status != 200 || response.body.is_empty() || response.body.len() > MAX_IMAGE_BYTES {
         return None;
     }
     Some((
-        bytes,
-        content_type
+        response.body,
+        response
+            .content_type
             .as_deref()
             .and_then(format_from_content_type),
     ))
-}
-
-fn decode_chunked(mut body: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let line_end = find_bytes(body, b"\r\n")?;
-        let line = std::str::from_utf8(&body[..line_end]).ok()?;
-        let size = usize::from_str_radix(line.split(';').next()?.trim(), 16).ok()?;
-        body = &body[line_end + 2..];
-        if size == 0 {
-            break;
-        }
-        if body.len() < size + 2 || out.len() + size > MAX_IMAGE_BYTES {
-            return None;
-        }
-        out.extend_from_slice(&body[..size]);
-        if &body[size..size + 2] != b"\r\n" {
-            return None;
-        }
-        body = &body[size + 2..];
-    }
-    Some(out)
-}
-
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
 }
 
 fn decode_data_uri(uri: &str) -> Option<(Vec<u8>, Option<String>)> {
@@ -402,7 +260,9 @@ fn percent_decode(input: &str) -> Vec<u8> {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2])) {
+            if let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+            {
                 out.push(high * 16 + low);
                 index += 3;
                 continue;

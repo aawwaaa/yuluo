@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, SharedString, TimerMode};
 
-use crate::client::content::{http_resource_base_from_url, resolve_resource_url};
+use crate::client::content::http_base_from_url;
+use crate::client::resource;
 
 use super::{InstanceView, pet};
 
@@ -57,10 +58,103 @@ impl InstanceView {
             }
         });
 
-        let w = weak;
+        let w = weak.clone();
         self.ui.on_scroll_position(move |at_bottom| {
             if let Some(view) = w.upgrade() {
                 view.stick_to_bottom.set(at_bottom);
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_item_edited(move |id, text| {
+            if let Some(view) = w.upgrade() {
+                view.on_composer_item_edited(id, text);
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_item_focus(move |id, focused| {
+            if let Some(view) = w.upgrade() {
+                view.on_composer_item_focus(id, focused);
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_boundary_backspace(move |id, offset| {
+            if let Some(view) = w.upgrade() {
+                view.composer_boundary_backspace(id, offset)
+            } else {
+                false
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_boundary_delete(move |id, offset| {
+            if let Some(view) = w.upgrade() {
+                view.composer_boundary_delete(id, offset)
+            } else {
+                false
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_boundary_left(move |id, offset| {
+            if let Some(view) = w.upgrade() {
+                view.composer_boundary_left(id, offset)
+            } else {
+                false
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_boundary_right(move |id, offset| {
+            if let Some(view) = w.upgrade() {
+                view.composer_boundary_right(id, offset)
+            } else {
+                false
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_remove_item(move |id| {
+            if let Some(view) = w.upgrade() {
+                view.composer_remove_item(id);
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_cancel_upload(move |id| {
+            if let Some(view) = w.upgrade() {
+                view.composer_cancel_upload(id);
+            }
+        });
+
+        let w = weak.clone();
+        self.ui
+            .on_composer_item_geometry(move |id, x, y, width, height| {
+                if let Some(view) = w.upgrade() {
+                    view.on_composer_item_geometry(id, x, y, width, height);
+                }
+            });
+
+        let w = weak.clone();
+        self.ui.on_composer_pick_files(move || {
+            if let Some(view) = w.upgrade() {
+                view.composer_pick_files();
+            }
+        });
+
+        let w = weak.clone();
+        self.ui.on_composer_capture(move || {
+            if let Some(view) = w.upgrade() {
+                view.on_composer_capture();
+            }
+        });
+
+        let w = weak;
+        self.ui.on_composer_fullscreen_capture(move || {
+            if let Some(view) = w.upgrade() {
+                view.on_composer_fullscreen_capture();
             }
         });
     }
@@ -81,8 +175,10 @@ impl InstanceView {
         if res.is_empty() {
             return;
         }
-        let base = http_resource_base_from_url(&self.config.connection.url);
-        let url = resolve_resource_url(res, base.as_deref());
+        let url = match http_base_from_url(&self.config.connection.url) {
+            Some(base) => resource::resource_url(&base, res),
+            None => res.to_string(),
+        };
         if let Err(err) = open_in_browser(&url) {
             eprintln!("用浏览器打开外部资源失败（{url}）：{err}");
         }

@@ -24,10 +24,10 @@ const formatMeta = (meta: unknown): string => {
 
 type MessageRenderer = (msg: ContextMessageObject, role: string) => ReactNode
 
-const messageHeader = (msg: ContextMessageObject, role: string, tagClass: string) => <>
+const messageHeader = (msg: ContextMessageObject, role: string, tagClass: string) => <div className="message-header">
   <div className={"role tag " + tagClass}>{msg.rolename ?? role}</div>
   <div className="message-types font-mono text-muted">{msg.type.join(" / ")}</div>
-</>
+</div>
 
 const messageFooter = (msg: ContextMessageObject) => {
   const source = sourceOf(msg)

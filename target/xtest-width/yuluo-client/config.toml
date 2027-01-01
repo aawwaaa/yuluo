@@ -1,0 +1,5 @@
+[connection]
+url = "ws://127.0.0.1:5172/api/ws"
+
+[pet]
+auto_passive_secs = 0

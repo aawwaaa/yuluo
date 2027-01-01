@@ -14,6 +14,11 @@ impl InstanceView {
     }
 
     fn arm_auto_passive(&self) {
+        // 输入框有焦点时不得自动收起；焦点失去时 on_composer_item_focus 会重新计时。
+        if self.composer_focused.get() {
+            self.auto_passive_timer.stop();
+            return;
+        }
         let secs = self.config.pet.auto_passive_secs;
         if !self.pet_shell || secs == 0 || self.hotkey.borrow().is_none() || !self.active.get() {
             return;
@@ -25,7 +30,9 @@ impl InstanceView {
             Duration::from_secs(secs),
             move || {
                 if let Some(view) = weak.upgrade() {
-                    view.passivate();
+                    if !view.composer_focused.get() {
+                        view.passivate();
+                    }
                 }
             },
         );

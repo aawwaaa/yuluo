@@ -110,7 +110,7 @@ pub struct StatusData {
 
 /// 消息内容，对应 protocol/message.ts 的 `ContentObject`。
 #[allow(dead_code)]
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ContentObject {
     Empty,
