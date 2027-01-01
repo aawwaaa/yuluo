@@ -1,4 +1,5 @@
-import { AgentSession } from "../../core/agent"
+import { AgentSession } from "../../core/agent/agent"
+import { contentObject, ContextMessageReminder } from "../../core/agent/message/message"
 import { ServerApp } from "../../core/app"
 import { DataFileHandle, DataHandle } from "../../core/data"
 import { EventBus } from "../../core/event"
@@ -105,10 +106,11 @@ export class IMPrompt extends InstanceModule {
     super.inject()
     const ctx = this.inst.agent.primary(ASMContext)
     if (ctx) {
-      ctx.add(() => [{
-        role: "system",
-        content: "<prompt.i>Possible prompts: " + [...this.prompts.keys()].map(a => "`" + a + "`").join(", ") + "</prompt.i>"
-      }], CTX.context, "prompt.i")
+      ctx.add(() => [new ContextMessageReminder("prompt.i", "possible prompts").with({
+        content: contentObject(
+          "<prompt.i>Possible prompts: " + [...this.prompts.keys()].map(a => "`" + a + "`").join(", ") + "</prompt.i>"
+        )
+      })], CTX.context, "prompt.i")
     }
     return this
   }

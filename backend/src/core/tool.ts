@@ -1,5 +1,6 @@
 import { JSONSchema } from "openai/lib/jsonschema.js"
-import { AgentSession } from "./agent"
+import { AgentSession } from "./agent/agent"
+import { ContentObject } from "protocol"
 
 export type ToolDescription = {
   name: string,
@@ -12,7 +13,7 @@ export interface Tool<A, D, R> {
   description(): ToolDescription
   init(session: AgentSession, args: A): D
   resume(session: AgentSession, args: A, data: D): Promise<R>
-  result(session: AgentSession, args: A, data: D, ret: R): string
+  result(session: AgentSession, args: A, data: D, ret: R): string | ContentObject
 }
 
 export function simpleTool<A>(desc: ToolDescription, func: (session: AgentSession, params: A) => Promise<string>) {

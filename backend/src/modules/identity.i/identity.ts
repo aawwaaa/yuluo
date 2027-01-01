@@ -1,8 +1,8 @@
+import { contentObject, ContextMessageInstruct, ContextMessageModelOutput } from "../../core/agent/message/message";
 import { ServerApp } from "../../core/app";
 import { Instance } from "../../core/inst";
 import { InstanceModule } from "../../core/module";
 import { loadPrompt } from "../../core/prompt";
-import { AssistantMessage } from "../../core/provider";
 import { ASMContext, ContextInjector, CTX } from "../context.as/context";
 import { promptDef, PromptDef } from "../prompt.i/util";
 
@@ -38,11 +38,10 @@ export class IMIdentity extends InstanceModule {
     context.add(() => {
       const identity = this.prompt.get()
       if (!identity) return []
-      return [{
-        role: identity.role ?? "assistant",
-        content: loadPrompt(identity.template ?? defaultConfig.template)
-          .replace("${prompt}", identity.value)
-      } as AssistantMessage]
+      return [new (identity.role == "assistant"? ContextMessageModelOutput: ContextMessageInstruct)().with({
+        content: contentObject(loadPrompt(identity.template ?? defaultConfig.template)
+          .replace("${prompt}", identity.value))
+      })]
     }, CTX.mutable + 10, "identity")
 
     return this

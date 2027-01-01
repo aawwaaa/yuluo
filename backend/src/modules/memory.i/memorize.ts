@@ -1,4 +1,5 @@
-import { AgentSession, Message } from "../../core/agent";
+import { AgentSession } from "../../core/agent/agent";
+import { contentObject, ContextMessage, ContextMessageModelOutput } from "../../core/agent/message/message";
 import { ServerApp } from "../../core/app";
 import { loadPrompt } from "../../core/prompt";
 import { ProviderMessage } from "../../core/provider";
@@ -67,28 +68,25 @@ async function postMemorize(this: IMMemory, msg: string, job: MemorizeJob) {
     case "reset":
       await this.inst.agent.reset()
 
-      this.inst.agent.appendMessage({
-        role: "assistant",
-        content: formatCompact(mem.compact)
-      })
+      this.inst.agent.appendMessage(new ContextMessageModelOutput().with({
+        content: contentObject(formatCompact(mem.compact))
+      }))
 
       break
     case "keep":
       await this.inst.agent.reset()
 
-      this.inst.agent.appendMessage({
-        role: "assistant",
-        content: formatCompact(mem.compact)
-      })
+      this.inst.agent.appendMessage(new ContextMessageModelOutput().with({
+        content: contentObject(formatCompact(mem.compact))
+      }))
 
-      for (const msg of msgs) this.inst.agent.appendMessage(msg.data, msg.meta)
+      for (const msg of msgs) this.inst.agent.appendMessage(msg, msg.meta)
       break
     case "no-op":
 
-      this.inst.agent.appendMessage({
-        role: "assistant",
-        content: formatCompact(mem.compact)
-      })
+      this.inst.agent.appendMessage(new ContextMessageModelOutput().with({
+        content: contentObject(formatCompact(mem.compact))
+      }))
 
       break
   }
@@ -182,9 +180,9 @@ function estimateTokens(str: string) {
   return cjk * 1 + rest * 0.25   // CJK 1 token/字；ASCII 约 4 字符/token
 }
 
-function keepStrategy(total: ProviderMessage[], msgs: Message<any>[]): "reset" | "keep" | "no-op" {
+function keepStrategy(total: ContextMessage[], msgs: ContextMessage[]): "reset" | "keep" | "no-op" {
   const totalCount = estimateTokens(JSON.stringify(total))
-  const keepCount = estimateTokens(JSON.stringify(msgs.map(a => a.data)))
+  const keepCount = estimateTokens(JSON.stringify(msgs.map(a => a.object())))
 
   console.log("total", totalCount, "keep", keepCount)
 

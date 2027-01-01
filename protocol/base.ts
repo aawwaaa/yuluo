@@ -1,3 +1,5 @@
+import { ContentObject, ContextMessageObject } from "./message.ts";
+
 export type ClientMessage =
   | { type: "result", id: string, isError: true, error: any }
   | { type: "result", id: string, isError: false, data: any }
@@ -44,7 +46,7 @@ export type InstanceStatusData = { type: string, message: string, meta: any } | 
 
 export type InstanceMessage = {
   role: string,
-  content: string
+  content: ContentObject
 }
 
 export type InstanceModuleRef = [type: string, path: ClientBusRef<any>]
@@ -64,53 +66,9 @@ export type ClientBusIInstanceManager = ClientBusI<{
   instances: [name: string, path: ClientBusRef<ClientBusIInstance>][]
 }>
 
-type ContentPart = {
-  type: "text";
-  text: string;
-} | {
-  type: "image_url";
-  image_url: {
-    url: string;
-    detail?: "auto" | "low" | "high" | "original" | undefined;
-  };
-} | {
-  type: "file";
-  file_data?: string | undefined;
-  filename?: string | undefined;
-}
-
 export type ClientBusIAgent = ClientBusI<{
   state: "idle" | "run" | "tool_call",
-  context: {
-    data: {
-      role: "system";
-      content: string;
-      name?: string | undefined;
-    } | {
-      role: "user";
-      content: string | ContentPart[];
-      name?: string | undefined;
-    } | {
-      role: "assistant";
-      content: string | null;
-      name?: string | undefined;
-      reasoning_content?: string | null | undefined;
-      prefix?: boolean | undefined;
-      tool_calls?: {
-        id: string;
-        type: "function";
-        function: {
-          name: string;
-          arguments: string;
-        };
-      }[] | undefined;
-    } | {
-      role: "tool";
-      content: string | ContentPart[];
-      tool_call_id: string;
-    },
-    meta: any
-  }[],
+  context: ContextMessageObject[],
   tokenCache: { type: "think" | "content" | "tool", content: string }[],
   modules: Record<string, ClientBusRef<any>>
 }, {

@@ -1,16 +1,20 @@
+import { contentObject, ContextMessageInstruct } from "../core/agent/message/message"
 import { ServerApp } from "../core/app"
 import { Instance } from "../core/inst"
 import { loadPrompt } from "../core/prompt"
 import { ServiceProvider } from "../core/provider"
+import { UserMessageTriggerDispatch } from "../core/trigger"
 import { ASMContext, CTX } from "../modules/context.as/context"
 import { IMEmotion } from "../modules/emotion.i/emotion"
 import { IMIdentity } from "../modules/identity.i/identity"
 import { IMMemory } from "../modules/memory.i/memory"
 import { IMPrompt } from "../modules/prompt.i/prompt"
+import { ASMSOptimize } from "../modules/soptimize.as/soptimize"
 
 function instConf(inst: Instance) {
   const id = inst.id
   inst.agent.moduleDef({
+    "soptimize": (a) => new ASMContext(a, "soptimize").init(),
     "ctx": (a) => new ASMContext(a, "ctx").init()
   })
   inst.moduleDef({
@@ -28,7 +32,7 @@ function instConf(inst: Instance) {
     .default("茫然，一丝迷茫，好奇，些许期待，不知道原因的激动")
   inst.primary(IMMemory)
     .config({
-      k: 17.1,
+      k: 15.1,
       alpha: 4.1,
 
       recallGate: 10,
@@ -38,12 +42,14 @@ function instConf(inst: Instance) {
       value: loadPrompt("inst/" + id + "/default/memory")
     })
 
+  inst.agent.primary(ASMSOptimize).config({
+    stop: "~~fin",
+    tools: [UserMessageTriggerDispatch]
+  })
   inst.agent.primary(ASMContext)
-    .add(() => [{
-      role: "system",
-      content: loadPrompt("inst/" + id + "/system_base")
-    }], CTX.system_base, "system_base")
-  inst.agent.stop = "~~fin"
+    .add(() => [new ContextMessageInstruct().with({
+      content: contentObject(loadPrompt("inst/" + id + "/system_base"))
+    })], CTX.system_base, "system_base")
 }
 
 

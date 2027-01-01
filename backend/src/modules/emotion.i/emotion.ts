@@ -6,6 +6,7 @@ import { ensureInstanceAgentSession, Instance } from "../../core/inst";
 import { InstanceModule } from "../../core/module";
 import { simpleTool } from "../../core/tool";
 import { ASMContext, CTX } from "../context.as/context";
+import { contentObject, ContextMessageReminder } from "../../core/agent/message/message";
 
 export class IMEmotion extends InstanceModule {
   event: EventBus<{
@@ -85,10 +86,9 @@ export class IMEmotion extends InstanceModule {
     super.inject()
     const ctx = this.inst.agent.primary(ASMContext)
     if (ctx) {
-      ctx.add(() => [{
-        role: "system",
-        content: "<emotion.i>Current emotion: " + this.current + "</emotion.i>"
-      }], CTX.context, "emotion.i")
+      ctx.add(() => [new ContextMessageReminder("emotion.i", "emotion").with({
+        content: contentObject("Current emotion: " + this.current)
+      })], CTX.context, "emotion.i")
     }
     return this
   }

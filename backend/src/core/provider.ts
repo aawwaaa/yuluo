@@ -1,5 +1,5 @@
 import { ChatCompletionTool } from "openai/resources";
-import { AgentSession } from "./agent";
+import { AgentSession } from "./agent/agent";
 import { ServerApp } from "./app";
 
 export interface ServiceProvider {
@@ -45,7 +45,7 @@ export interface ImageUrlContentPart {
   type: 'image_url';
   image_url: {
     url: string; // http(s) URL 或 base64 data URL，最长 8192 字符
-    detail?: 'low' | 'high' | 'original' | 'auto';
+    detail?: 'low' | 'high' | 'auto';
   };
 }
 

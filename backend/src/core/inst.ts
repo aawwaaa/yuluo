@@ -1,5 +1,5 @@
-import type { ClientBusIInstance, ClientBusIInstanceManager, InstanceStatusData } from "protocol";
-import { AgentSession, AgentSessionBasePersist } from "./agent";
+import type { ClientBusIInstance, ClientBusIInstanceManager, ContentObject, InstanceStatusData } from "protocol";
+import { AgentSession, AgentSessionBasePersist } from "./agent/agent";
 import { ServerApp } from "./app";
 import { DataFileHandle, DataHandle } from "./data";
 import { EventBus } from "./event";
@@ -8,6 +8,7 @@ import { FinishReason, ProviderMessage, ProviderProps } from "./provider";
 import { simpleTool } from "./tool";
 import { transcriptInstance } from "./transcript";
 import { UserMessageTriggerDispatch } from "./trigger";
+import { contentObject, ContextMessage, ContextMessageModelOutput } from "./agent/message/message";
 
 type InstPersist = {
   modules: [string, string][],
@@ -27,7 +28,7 @@ export class Instance {
 
   state: "idle" | "run" = "idle"
   event = new EventBus<{
-    message: [{ role: string, content: string }]
+    message: [{ role: string, content: ContentObject }]
   }>()
 
   modules: Map<string, InstanceModule> = new Map()
@@ -43,10 +44,9 @@ export class Instance {
 
     this.client.handle("message", async (msg) => {
       if (!this.agentInited) await this.agent.reset()
-      this.agent.toolsRequired = true
       this.agent.dispatch(new UserMessageTriggerDispatch(msg))
       this.event.emit("message", {
-        role: "user", content: msg
+        role: "user", content: contentObject(msg)
       })
     })
 
@@ -120,7 +120,7 @@ export class Instance {
   }
   agentSay(words: string) {
     this.event.emit("message", {
-      role: "instance", content: words
+      role: "instance", content: contentObject(words)
     })
   }
 
@@ -217,43 +217,14 @@ export class InstanceAgentSessionFork extends InstanceAgentSessionBase<InstanceA
 }> {}
 
 export type InstanceAgentSessionPersist = InstanceAgentSessionBasePersist & {
-  stop: string | null,
 }
 
 export class InstanceAgentSession extends InstanceAgentSessionBase<InstanceAgentSessionPersist, {
   mods: Record<string, any>
 }> {
-  stop: string | null = null
-
-  toolsRequired: boolean = false
 
   type(): string {
     return "inst"
-  }
-
-  providerGetProps(): ProviderProps {
-    const s = super.providerGetProps()
-    return Object.assign(s, {
-      stop: this.stop? (s.stop ?? []).concat([this.stop]): s.stop,
-      tool_choice: this.toolsRequired? "required": s.tool_choice
-    })
-  }
-
-  async providerMessage(message: ProviderMessage, finish_reason: FinishReason) {
-    if (this.stop && finish_reason == "stop") message.content = this.stop
-    await super.providerMessage(message, finish_reason)
-    this.toolsRequired = false
-  }
-
-  load(data: InstanceAgentSessionPersist): void {
-    super.load(data)
-    this.stop = data.stop
-  }
-
-  save(): InstanceAgentSessionPersist {
-    return Object.assign(super.save(), {
-      stop: this.stop
-    })
   }
 }
 

@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { AgentSession } from "../agent";
+import { AgentSession } from "../agent/agent";
 import { AssistantMessage, FinishReason, ProviderCompletion, ProviderManager, ProviderProps, ServiceProvider } from "../provider";
 import { ClientOptions } from "openai";
 import { ChatCompletionChunk, ChatCompletionFunctionTool } from "openai/resources";
@@ -22,10 +22,11 @@ export class OpenAIProvider implements ServiceProvider {
   completion(session: AgentSession): [AbortController, Promise<ProviderCompletion>] {
     console.log("Completion begin.")
     const tools = session.providerGetTools()
+    const [messages, props] = session.providerGetContext()
     const stream = this.client.chat.completions.stream({
-      ...session.providerGetProps(),
+      ...props,
       tools: tools.map(a => ({type: "function", function: a} as ChatCompletionFunctionTool)), 
-      messages: session.providerGetMessages() as any,
+      messages: messages as any,
     });
 
     return [stream.controller, this.consume(session, stream)]

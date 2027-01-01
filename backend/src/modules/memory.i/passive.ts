@@ -1,3 +1,4 @@
+import { contentObject, ContextMessage, ContextMessageReminder } from "../../core/agent/message/message";
 import { TriggerDispatch } from "../../core/trigger";
 import { IMEmotion } from "../emotion.i/emotion";
 import { extractContext } from "./context";
@@ -35,11 +36,10 @@ class PassiveMemoryTriggerDispatch implements TriggerDispatch {
     this.data = module.attachMemory(memory, "passive")
   }
 
-  content(): string {
-    return this.data
-  }
-  role(): string {
-    return "user"
+  messages(): ContextMessage[] {
+    return [new ContextMessageReminder("memory.i", "passive").with({
+      content: contentObject(this.data)
+    })]
   }
   nextRequired(): boolean {
     return false

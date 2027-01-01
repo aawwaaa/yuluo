@@ -1,19 +1,19 @@
+import { contentObject, ContextMessage, ContextMessageModuleInput, ContextMessageUser } from "./agent/message/message"
+
 export interface TriggerDispatch {
-  content(): string
-  role(): string
+  messages(): ContextMessage[]
   nextRequired(): boolean
 }
 
 export class UserMessageTriggerDispatch implements TriggerDispatch {
   constructor(protected message: string) {}
 
-  content(): string {
-    return `<user>
+  messages(): ContextMessage[] {
+    return [new ContextMessageUser().with({
+      content: contentObject(`<user>
 ${this.message}
-</user>`
-  }
-  role(): string {
-    return "user"
+</user>`)
+    })]
   }
   nextRequired(): boolean {
     return true
@@ -21,14 +21,14 @@ ${this.message}
 }
 
 export class SystemRequestTriggerDispatch implements TriggerDispatch {
-  constructor(protected src: string, protected msg: string, protected r: string = "user") {}
+  constructor(protected src: string, protected msg: string) {}
 
-  content(): string {
-    return `<system src="${this.src}">\n` + this.msg
-    + `\n</system>`
-  }
-  role(): string {
-    return this.r
+
+  messages(): ContextMessage[] {
+    return [new ContextMessageModuleInput().with({
+      source: this.src,
+      content: contentObject(this.msg)
+    })]
   }
   nextRequired(): boolean {
     return true

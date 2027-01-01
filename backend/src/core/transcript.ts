@@ -1,7 +1,9 @@
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { AgentSession } from "./agent";
+import { AgentSession } from "./agent/agent";
 import { Instance } from "./inst";
+import { contentObjectStringForm, ContextMessage } from "./agent/message/message";
+import { ContentObject } from "protocol";
 
 const TRANSCRIPT_DIR = join(__dirname, "../../transcript/")
 
@@ -17,49 +19,7 @@ const templateInit = (id: string, session: AgentSession) => `# TRANSCRIPT: ${id}
 
 `
 
-const templateSystem = (_session: AgentSession, message: any) => `- \`system\` ${message?.name ?? ""}
-  * ${new Date().toLocaleString()}
-\`\`\`markdown
-${message.content}
-\`\`\`
-
----
-`
-const templateUser = (_session: AgentSession, message: any) => `- \`user\` ${message?.name ?? ""}
-  * ${new Date().toLocaleString()}
-\`\`\`markdown
-${message.content}
-\`\`\`
-
----
-`
-const templateAssistant = (_session: AgentSession, message: any) => `- \`assistant\` ${message?.name ?? ""}
-  * ${new Date().toLocaleString()}
-${message.reasoning_content? `\`\`\`markdown
-${message.reasoning_content}
-\`\`\`
-`: ""}
-\`\`\`markdown
-${message.content}
-\`\`\`
-`
-+ (message.tool_calls? `- 工具调用\n` + message.tool_calls.map((a: any) => `  * ${a.id}
-    - ${a.function.name}
-    - \`${a.function.arguments}\``): "")
-+ `
-
----
-`
-const templateTool = (_session: AgentSession, message: any) => `- \`tool\` ${message.tool_call_id}
-  * ${new Date().toLocaleString()}
-\`\`\`markdown
-${message.content}
-\`\`\`
-
----
-`
-
-export function transcript(session: AgentSession, message: any) {
+export function transcript(session: AgentSession, message: ContextMessage) {
   const id = session.id
   const path = join(TRANSCRIPT_DIR, id + ".md")
 
@@ -68,14 +28,10 @@ export function transcript(session: AgentSession, message: any) {
     writeFileSync(path, templateInit(id, session))
   }
 
-  appendFileSync(path, message.role == "system"? templateSystem(session, message):
-    message.role == "user"? templateUser(session, message):
-    message.role == "assistant"? templateAssistant(session, message):
-    message.role == "tool"? templateTool(session, message):
-    "- `unknown`\n  * " + new Date().toLocaleString() + "\n```json\n" + JSON.stringify(message) + "```\n\n---")
+  appendFileSync(path, JSON.stringify(message.object()))
 }
 
-export function transcriptInstance(instance: Instance, message: {role: string, content: string}) {
+export function transcriptInstance(instance: Instance, message: {role: string, content: ContentObject | string}) {
   const path = join(TRANSCRIPT_DIR, "inst/" + instance.id + "/inst.md")
 
   if (!existsSync(path)) {
@@ -83,5 +39,5 @@ export function transcriptInstance(instance: Instance, message: {role: string, c
     writeFileSync(path, "Transcript for " + instance.id + "\n")
   }
 
-  appendFileSync(path, "[" + new Date().toLocaleString() + "] [" + message.role + "] " + message.content + "\n")
+  appendFileSync(path, "[" + new Date().toLocaleString() + "] [" + message.role + "] " + contentObjectStringForm(message.content) + "\n")
 }

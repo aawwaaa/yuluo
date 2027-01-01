@@ -1,4 +1,4 @@
-import { AgentSession } from "./agent";
+import { AgentSession } from "./agent/agent";
 import { Instance } from "./inst";
 
 export class AgentSessionModule<Data> {

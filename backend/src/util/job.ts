@@ -1,4 +1,6 @@
-import { AgentManager, AgentSession } from "../core/agent"
+import { AgentSession } from "../core/agent/agent"
+import { AgentManager } from "../core/agent/manager"
+import { contentObjectStringForm, ContextMessageModelOutput } from "../core/agent/message/message"
 import { InstanceAgentSessionBase } from "../core/inst"
 import { SystemRequestTriggerDispatch } from "../core/trigger"
 import { datetimeidpath } from "../core/util"
@@ -98,7 +100,7 @@ export class InstanceForkOutputCaptureJob<S extends AgentSession, D = any, A ext
   }
   async innerResume(...args: A): Promise<P> {
     await this.session.resume()
-    const msg = this.session.last("assistant")?.data.content as string
+    const msg = contentObjectStringForm(this.session.last(ContextMessageModelOutput)?.content ?? "")
     return await this.env.post(msg, this, ...args)
   }
 }
@@ -120,7 +122,7 @@ export class InstanceForkWithToolsOutputCaptureJob<S extends AgentSession, D = a
   }
   async innerResume(...args: A): Promise<P> {
     await this.session.resume()
-    const msg = this.session.last("assistant")?.data.content as string
+    const msg = contentObjectStringForm(this.session.last(ContextMessageModelOutput)?.content ?? "")
     return await this.env.post(msg, this, ...args)
   }
 }

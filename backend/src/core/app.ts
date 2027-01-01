@@ -1,5 +1,5 @@
 import { Router } from "express"
-import { AgentManager } from "./agent"
+import { AgentManager } from "./agent/manager"
 import { ClientBus } from "./client"
 import { DataHandle } from "./data"
 import { ProviderManager } from "./provider"

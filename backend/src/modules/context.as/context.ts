@@ -1,9 +1,9 @@
-import { AgentSession, Message } from "../../core/agent";
+import { AgentSession } from "../../core/agent/agent";
+import { ContextMessage, ContextMessageUser } from "../../core/agent/message/message";
 import { ServerApp } from "../../core/app";
 import { AgentSessionModule } from "../../core/module";
-import { ProviderMessage } from "../../core/provider";
 
-export type ContextInjector = (s: AgentSession) => ProviderMessage[] // raw message(without metadata)
+export type ContextInjector = (s: AgentSession) => ContextMessage[] // raw message(without metadata)
 
 const CONTEXT = "$ctx"
 
@@ -54,15 +54,15 @@ export class ASMContext extends AgentSessionModule<Persist> {
   }
 
   pull() {
-    return this.session.context.filter(a => (a.meta as any).segment != CONTEXT).map(a => a.data)
+    return this.session.context.filter(a => a.meta.segment != CONTEXT).concat()
   }
 
   type(): string {
     return "context"
   }
 
-  filter(q: (segment: string, message: Message<any>) => boolean): Message<any>[] {
-    return this.session.context.filter(a => q((a.meta as any).segment, a))
+  filter(q: (segment: string, message: ContextMessage) => boolean): ContextMessage[] {
+    return this.session.context.filter(a => q(a.meta.segment, a))
   }
 
   label(segment: string) {
@@ -70,8 +70,8 @@ export class ASMContext extends AgentSessionModule<Persist> {
     this.segments.push(segment)
     if (this.isClean()) return
     for (const m of this.session.context.slice(Math.max(0, 
-      this.session.context.findLastIndex(a => a.data.role == "user")
-    ))) (m.meta as any).segment = segment
+      this.session.context.findLastIndex(a => a instanceof ContextMessageUser)
+    ))) m.meta.segment = segment
   }
 
   after(segment: string, query: string) {
@@ -81,7 +81,7 @@ export class ASMContext extends AgentSessionModule<Persist> {
   }
   
   isClean() {
-    return this.session.context.findIndex(a => (a.meta as any).segment != CONTEXT) === -1
+    return this.session.context.findIndex(a => a.meta.segment != CONTEXT) === -1
   }
 
   save(): Persist {

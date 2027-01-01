@@ -14,6 +14,7 @@ import { MemoryDatabase, type MemoryDatabaseConfig } from "./database";
 import { formatMemoryMarkdown, imMemoryCreateMemorize, imMemoryRegisterMemorize, MemorizeJob, parseMemoryMarkdown } from "./memorize";
 import { imMemoryPassiveRecall } from "./passive";
 import { imMemoryRegisterTools, IMMemoryTools } from "./tool";
+import { contentObject, ContextMessageModuleInput, ContextMessageReminder } from "../../core/agent/message/message";
 
 // ===========================================================================
 // Config
@@ -30,7 +31,7 @@ export type IMMemoryConfig = {
 }
 
 const DEFAULT_CONFIG: IMMemoryConfig = {
-  k: 17.1,
+  k: 15.1,
   alpha: 4.1,
 
   recallGate: 10,
@@ -228,10 +229,9 @@ export class IMMemory extends InstanceModule {
     super.inject()
     if (this.context) {
       this.context.currentSegment = this.checkpoint
-      this.context.add(() => [{
-          role: "user",
-          content: formatPersistMemory(this.persist)
-        }], CTX.immutable - 1, "memory.i persist")
+      this.context.add(() => [new ContextMessageModuleInput("memory.i").with({
+          content: contentObject(formatPersistMemory(this.persist))
+        })], CTX.immutable - 1, "memory.i persist")
       this.context.add(() => 
         this.actives
           .filter(checkpoint => {
@@ -240,18 +240,15 @@ export class IMMemory extends InstanceModule {
             return false
           })
           .map(checkpoint => this.attachMemory(this.get(checkpoint)!, "active"))
-          .map(a => ({
-            role: "user",
-            content: a
+          .map(a => new ContextMessageModuleInput("memory.i").with({
+            content: contentObject(a)
           })), CTX.immutable, "memory.i active")
-      this.context.add(() => [{
-          role: "user",
-          content: formatNotes(this.notes)
-        }], CTX.mutable, "memory.i notes")
-      this.context.add(() => [{
-        role: "system",
-        content: "<memory.i>Checkpoint: " + this.checkpoint + "</memory.i>"
-      }], CTX.context, "memory.i")
+      this.context.add(() => [new ContextMessageModuleInput("memory.i").with({
+          content: contentObject(formatNotes(this.notes))
+        })], CTX.mutable, "memory.i notes")
+      this.context.add(() => [new ContextMessageReminder("memory.i", "checkpoint").with({
+        content: contentObject("<memory.i>Checkpoint: " + this.checkpoint + "</memory.i>")
+      })], CTX.context, "memory.i")
     }
     return this
   }
