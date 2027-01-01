@@ -36,7 +36,7 @@ export type AgentSessionBaseEvent = {
   reset: []
 }
 
-export type AgentState = "idle" | "run" | "tool_call"
+export type AgentState = "idle" | "check" | "run" | "tool_call"
 
 export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePersist, Meta extends {} = {}, Event extends AgentSessionBaseEvent = AgentSessionBaseEvent> {
   // #region interface
@@ -75,6 +75,10 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   state: AgentState = "idle"
   abort: AbortController | null = null
   private turn: Promise<void> | null = null
+  private turnResolve: (() => void) | null = null
+  private turnReject: ((reason?: unknown) => void) | null = null
+  private completionTask: Promise<AgentState> | null = null
+  private toolCallTask: Promise<void> | null = null
 
   // interface
 
@@ -169,7 +173,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.tools = []
     this.context = []
     this.unfinishedDispatches = []
-    this.backToIdle()
+    this.updateState("idle")
   }
 
   updateState(state: AgentState) {
@@ -185,80 +189,136 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     }
     
     this.sync(true)
+    this.onStateChanged(state)
   }
 
   /**
-   * 把当前这一轮跑到 idle 的完成信号。
+   * 按当前状态重新触发状态机，并等待这一轮跑到 idle。
    * 同一个 turn 内重复调用会复用同一个 promise；上一轮结束后再调用会开新一轮。
    */
   resume(): Promise<void> {
-    return this.turn ??= Promise.resolve()
-      .then(() => this.drive())
-      .then(
-        () => {
-          this.turn = null
-          // drive 正常返回时状态必为 idle；若收尾瞬间有 dispatch 把状态改回 run，则重启驱动
-          if (this.state != "idle") this.continueTurn()
-        },
-        (e) => {
-          this.turn = null
-          throw e
-        }
-      )
+    const turn = this.turn ??= new Promise<void>((resolve, reject) => {
+      this.turnResolve = resolve
+      this.turnReject = reject
+    })
+    // 让出一次微任务：等待此刻已排队的 dispatch 等状态迁移落地后，再按当前状态触发
+    Promise.resolve()
+      .then(() => this.onStateChanged(this.state))
+      .catch(e => {
+        console.error("[agent] turn failed:", e)
+        this.settleTurn(e)
+      })
+    return turn
   }
 
-  /** 本轮唯一的驱动循环：dispatch -> completion -> tool call -> completion -> ... -> idle */
-  private async drive(): Promise<void> {
-    for (;;) {
-      // tool
-      if (!this.checkAllToolCallsFinished()) {
-        await this.handleToolCall()
-        this.updateState("run")
-        continue
-      }
-
-      // dispatch
+  /**
+   * 状态入口：
+   * idle -> check: next()
+   * check -> run: 有需要 resume 的内容；否则 -> idle
+   * run -> completion；完成后有 tool_call -> tool_call，否则 -> check
+   * tool_call -> 处理 tool call；所有均完成 -> check
+   */
+  protected onStateChanged(state: AgentState) {
+    if (state == "check") {
+      // 沿用原 drive 开头的行为：先落 dispatch，若还有未完成的 tool call 则先处理
+      const hadPendingDispatch = this.unfinishedDispatches.length != 0
       this.flushDispatches()
-
-      // tool
-      if (this.state == "tool_call") {
+      if (!this.checkAllToolCallsFinished()) {
+        this.updateState("tool_call")
+        return
+      }
+      if (hadPendingDispatch || this.hasContextAfterLastModelOutput()) {
         this.updateState("run")
-        continue
+      } else {
+        this.updateState("idle")
+        this.triggerSave()
       }
-      if (this.state == "idle") return
-
-      await this.event.emit("beforeCompletion")
-
-      // provider
-      const [controller, completion] = this.provider.completion(this)
-      this.abort = controller
-      try {
-        const {message, finish_reason} = await completion
-        const reason = await this.providerMessage(message, finish_reason)
-        if (reason == "tool_calls") {
-          this.updateState("tool_call")
-        }
-        else this.backToIdle()
-      } finally {
-        this.abort = null
-      }
+    } else if (state == "run") {
+      this.startCompletion()
+    } else if (state == "tool_call") {
+      this.startToolCall()
+    } else {
+      this.settleTurn()
     }
   }
 
-  /** 供内部 fire-and-forget 的再入使用，避免 unhandled rejection */
-  private continueTurn() {
-    this.resume().catch(e => console.error("[agent] turn failed:", e))
+  /** 最后一次模型输出之后还有新上下文（用户输入、已完成的工具结果等）时，需要继续 completion */
+  private hasContextAfterLastModelOutput() {
+    const lastModelOutput = this.context.findLastIndex(a => a instanceof ContextMessageModelOutput)
+    return lastModelOutput < this.context.length - 1
   }
-  
-  next() {
-    if (this.state == "idle") this.updateState("run")
+
+  private settleTurn(error?: unknown) {
+    const resolve = this.turnResolve
+    const reject = this.turnReject
+    this.turn = null
+    this.turnResolve = null
+    this.turnReject = null
+    if (error !== undefined) reject?.(error)
+    else resolve?.()
+  }
+
+  private startCompletion() {
+    if (this.completionTask) return
+    const task = this.doCompletion()
+    this.completionTask = task
+    task.then(
+      (next) => {
+        this.completionTask = null
+        // completion 期间状态被外部改变（如 reset）时，不再覆盖新状态
+        if (this.state != "run") {
+          if (this.state == "idle") this.settleTurn()
+          return
+        }
+        this.updateState(next)
+      },
+      (e) => {
+        this.completionTask = null
+        console.error("[agent] turn failed:", e)
+        this.settleTurn(e)
+      }
+    )
+  }
+
+  private async doCompletion(): Promise<AgentState> {
+    await this.event.emit("beforeCompletion")
+
+    // provider
+    const [controller, completion] = this.provider.completion(this)
+    this.abort = controller
+    try {
+      const {message, finish_reason} = await completion
+      const reason = await this.providerMessage(message, finish_reason)
+      if (reason == "tool_calls" || !this.checkAllToolCallsFinished()) {
+        return "tool_call"
+      }
+      return "check"
+    } finally {
+      this.abort = null
+    }
+  }
+
+  private startToolCall() {
+    if (this.toolCallTask) return
+    const task = this.handleToolCall()
+    this.toolCallTask = task
+    task.then(
+      () => {
+        this.toolCallTask = null
+        if (this.state == "tool_call") this.updateState("check")
+        else if (this.state == "idle") this.settleTurn()
+      },
+      (e) => {
+        this.toolCallTask = null
+        console.error("[agent] turn failed:", e)
+        this.settleTurn(e)
+      }
+    )
+  }
+
+  next(): Promise<void> {
+    if (this.state == "idle") this.updateState("check")
     return this.resume()
-  }
-  private backToIdle() {
-    // 沿用原行为：只要还有未处理的 dispatch，就再跑一轮；否则本轮结束
-    const hasPending = this.unfinishedDispatches.length != 0
-    this.updateState(hasPending ? "run" : "idle")
-    this.triggerSave()
   }
 
   // #endregion
@@ -324,8 +384,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.unfinishedDispatches.push([d.messages, nextRequired])
     this.triggerSave()
     if (this.state == "idle" && nextRequired) {
-      this.updateState("run")
-      this.continueTurn()
+      this.updateState("check")
     }
   }
 

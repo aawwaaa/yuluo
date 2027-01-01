@@ -67,7 +67,7 @@ export type ClientBusIInstanceManager = ClientBusI<{
 }>
 
 export type ClientBusIAgent = ClientBusI<{
-  state: "idle" | "run" | "tool_call",
+  state: "idle" | "check" | "run" | "tool_call",
   context: ContextMessageObject[],
   tokenCache: { type: "think" | "content" | "tool", content: string }[],
   modules: Record<string, ClientBusRef<any>>
