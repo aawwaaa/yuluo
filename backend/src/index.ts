@@ -14,6 +14,7 @@ import { IMIdentity } from "./modules/identity.i/identity"
 import { IMEmotion } from "./modules/emotion.i/emotion"
 import { IMMemory } from "./modules/memory.i/memory"
 import { extractContext } from "./modules/memory.i/context"
+import { ASMSOptimize } from "./modules/soptimize.as/soptimize"
 
 const BASE_DIR = join(__dirname, "../data")
 
@@ -33,6 +34,7 @@ const deepseek = app.provider.register("deepseek", new OpenAIProvider({
 }))
 
 ASMContext.register(app)
+ASMSOptimize.register(app)
 IMPrompt.register(app)
 IMIdentity.register(app)
 IMEmotion.register(app)

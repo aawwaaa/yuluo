@@ -2,6 +2,7 @@ import { Router } from "express"
 import { AgentManager } from "./agent/manager"
 import { ClientBus } from "./client"
 import { DataHandle } from "./data"
+import { ResourceStore } from "./resource/resource"
 import { ProviderManager } from "./provider"
 import { api } from "./api"
 import { ToolManager } from "./tool"
@@ -9,6 +10,7 @@ import { InstanceManager } from "./inst"
 
 export class ServerApp {
   data: DataHandle
+  res: ResourceStore
 
   agent: AgentManager
   provider: ProviderManager
@@ -22,6 +24,7 @@ export class ServerApp {
     dataDir: string
   }) {
     this.data = new DataHandle(config.dataDir)
+    this.res = new ResourceStore(config.dataDir)
     this.provider = new ProviderManager(this)
     this.agent = new AgentManager(this)
     this.tool = new ToolManager()
