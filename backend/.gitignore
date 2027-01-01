@@ -5,3 +5,5 @@ transcript
 cache
 
 node_modules
+
+test/out

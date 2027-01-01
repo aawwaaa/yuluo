@@ -81,6 +81,7 @@ export interface AssistantMessage {
   prefix?: boolean;
   // 响应中出现的 tool_calls（请求中通常不需要手动构造，除非做多轮工具调用续写）
   tool_calls?: ToolCall[];
+  refusal: string | null;
 }
 
 export interface ToolMessage {

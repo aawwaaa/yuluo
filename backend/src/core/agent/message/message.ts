@@ -15,6 +15,11 @@ export class ContextMessage {
   meta: any = {};
   content: ContentObject = contentObject()
 
+  providerMeta: {
+    order: string[]
+    extra: Record<string, any>
+  } | null = null
+
   rolename: string | undefined = void 0
 
   // -------- 统一实现：沿继承链合并 --------
@@ -64,6 +69,7 @@ export class ContextMessage {
       content: this.content,
       type: this.typeChain(),
       rolename: this.rolename,
+      providerMeta: this.providerMeta,
       ...this._extra("saveFields"),
     };
   }
@@ -72,6 +78,7 @@ export class ContextMessage {
     this.meta = o.meta;
     this.content = o.content;
     this.rolename = o.rolename
+    this.providerMeta = o.providerMeta
     const fields = ContextMessage._collect(this.constructor as any, "loadFields");
     for (const [key, dstProp] of Object.entries(fields)) {
       (this as any)[dstProp] = o[key];
@@ -172,11 +179,12 @@ export class ContextMessageOutput extends ContextMessage {
 
 export class ContextMessageModelOutput extends ContextMessageOutput {
   static tags = ["model"];
-  static objectFields: FieldMap = { reasoningContent: "reasoningContent", valid: "valid" };
-  static saveFields: FieldMap   = { reasoningContent: "reasoningContent", valid: "valid" };
-  static loadFields: FieldMap   = { reasoningContent: "reasoningContent", valid: "valid" };
+  static objectFields: FieldMap = { reasoningContent: "reasoningContent", valid: "valid", refusal: "refusal" };
+  static saveFields: FieldMap   = { reasoningContent: "reasoningContent", valid: "valid", refusal: "refusal" };
+  static loadFields: FieldMap   = { reasoningContent: "reasoningContent", valid: "valid", refusal: "refusal" };
   reasoningContent: string | null = null;
   valid: boolean = true;
+  refusal: null | string = null;
 
   prefix = false;
 }

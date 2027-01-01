@@ -12,34 +12,38 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
     const out: ProviderMessage[] = []
     let lastAssistant: AssistantMessage | null = null
     for (const msg of context) {
-      if (msg instanceof ContextMessageInstruct) out.push({
+      if (msg instanceof ContextMessageInstruct) out.push(DefaultMessageMiddleware.shape(msg, {
         role: "system",
         content: contentObjectStringForm(msg.content),
         name: msg.rolename
-      })
-      else if (msg instanceof ContextMessageModuleInput) out.push({
+      }))
+      else if (msg instanceof ContextMessageModuleInput) out.push(DefaultMessageMiddleware.shape(msg, {
         role: "user",
         name: msg.rolename,
         content: DefaultMessageMiddleware.toContentPart(
           DefaultMessageMiddleware.wrapWithSystemReminder(msg.content)
         )
-      })
-      else if (msg instanceof ContextMessageUser) out.push({
+      }))
+      else if (msg instanceof ContextMessageUser) out.push(DefaultMessageMiddleware.shape(msg, {
         role: "user",
         name: msg.rolename,
         content: DefaultMessageMiddleware.toContentPart(msg.content)
-      })
-      else if (msg instanceof ContextMessageModelOutput) out.push(lastAssistant = {
-        role: "assistant",
-        name: msg.rolename,
-        content: contentObjectStringForm(msg.content),
-        prefix: msg.prefix && msg == context[context.length - 1],
-        reasoning_content: msg.reasoningContent
-      })
+      }))
+      else if (msg instanceof ContextMessageModelOutput) {
+        out.push(lastAssistant = DefaultMessageMiddleware.shape(msg, {
+          role: "assistant",
+          name: msg.rolename,
+          content: contentObjectStringForm(msg.content),
+          refusal: msg.refusal,
+          tool_calls: [],
+          prefix: msg.prefix && msg == context[context.length - 1],
+          reasoning_content: msg.reasoningContent,
+        }))
+      }
       else if (msg instanceof ContextMessageToolCall) {
         if (!lastAssistant) throw new Error("Missing assistant message before tool_call.")
         lastAssistant.tool_calls ??= []
-        lastAssistant.tool_calls.push({
+        lastAssistant.tool_calls!.push({
           id: msg.id,
           type: msg.tool.type,
           function: {
@@ -66,13 +70,17 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
       if (msg.role == "system") {
         out[0].push(new ContextMessageInstruct().with({
           content: DefaultMessageMiddleware.parseContent(msg.content),
-          rolename: msg.name
+          rolename: msg.name,
+          providerMeta: DefaultMessageMiddleware.collectProviderMeta(msg, ["role", "content", "name"])
         }))
       }else if (msg.role == "assistant") {
         out[0].push(new ContextMessageModelOutput().with({
           content: DefaultMessageMiddleware.parseContent(msg.content),
           reasoningContent: msg.reasoning_content ?? null,
-          rolename: msg.name
+          rolename: msg.name,
+          refusal: msg.refusal,
+          providerMeta: DefaultMessageMiddleware.collectProviderMeta(msg,
+            ["role", "content", "reasoning_content", "name", "refusal"])
         }))
         for (const tool of msg.tool_calls ?? []) {
           out[0].push(tools[tool.id] = new ContextMessageToolCall(tool.id, {
@@ -85,6 +93,7 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
         out[0].push(new ContextMessageUser().with({
           content: DefaultMessageMiddleware.parseContent(msg.content),
           rolename: msg.name,
+          providerMeta: DefaultMessageMiddleware.collectProviderMeta(msg, ["role", "content", "name"])
         }))
       }else if (msg.role == "tool") {
         if (!tools[msg.tool_call_id]) throw new Error("Missing assistant message tool_call: " + msg.tool_call_id)
@@ -95,6 +104,21 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
       }
     }
     return out
+  }
+
+  static collectProviderMeta(msg: any, except: string[]): {order: string[], extra: Record<string, any>} {
+    return {
+      order: Object.keys(msg),
+      extra: Object.fromEntries(Object.entries(msg).filter(([k, _]) => !except.includes(k)))
+    }
+  }
+
+  static shape<T>(msg: ContextMessage, p: T): T {
+    if (!msg.providerMeta) return p
+    const o = {} as T
+    const d = p as any
+    for (const key of msg.providerMeta.order) (o as any)[key] = key in d? d[key]: msg.providerMeta.extra[key]
+    return o
   }
 
   static wrapWithSystemReminder(content: ContentObject): ContentObject {
