@@ -1,4 +1,4 @@
-import type { ClientBusIInstance } from "protocol"
+import type { ClientBusIInstance, ContentObject } from "protocol"
 import { useEffect, useRef, useState, type FC, type Ref, type RefObject } from "react"
 import { useClientBus } from "../client"
 
@@ -7,13 +7,14 @@ import { instanceModules, openRef } from "../reg"
 import { getWindowManager } from "../view"
 import type { InstanceModuleClientHandle } from "../core/module"
 import { IMUnknown } from "../modules/unknown"
+import { ContentObjectView } from "./Content"
 
 export type { InstanceStatusData } from "protocol"
 
 type ConversationLine = {
   key: number,
   role: string,
-  content: string,
+  content: ContentObject,
 }
 
 let conversationKey = 0
@@ -98,13 +99,13 @@ export const Instance: FC<{
       <div>
         {conversations.map(({key, role, content}, i) => role == "info"
           ? <div key={key} className="line role-info">
-              <h6>{content}</h6>
+              <h6><ContentObjectView content={content} /></h6>
             </div>
           : <div key={key} className={"line role-" + role}>
               {i > 0 && conversations[i - 1].role == role
                 ? null
                 : <span className="role">{role}</span>}
-              <div className="bubble">{content}</div>
+              <div className="bubble"><ContentObjectView content={content} /></div>
             </div>)}
       </div>
     </div>

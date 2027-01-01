@@ -5,7 +5,7 @@ import { FinishReason, ProviderMessage, ProviderProps, ServiceProvider, StreamTo
 import { transcript } from "../transcript";
 import { TriggerDispatch } from "../trigger";
 import { AgentManager } from "./manager";
-import { contentObject, ContextMessage, ContextMessageToolCall, loadContextMessage, saveContextMessage } from "./message/message";
+import { contentObject, ContextMessage, ContextMessageInstruct, ContextMessageModelOutput, ContextMessageToolCall, ContextMessageUser, loadContextMessage, saveContextMessage } from "./message/message";
 import { DefaultMessageMiddleware, MessageMiddleware } from "./message/middleware";
 
 export type ModulePersist = {type: string, id: string, data: any}
@@ -125,8 +125,13 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
     this.client.handle("debug.reset", async () => {
       await this.reset()
     })
-    this.client.handle("debug.appendMessage", async (msg) => {
-      this.appendMessage(msg)
+    this.client.handle("debug.appendMessage", async (role, msg) => {
+      const m = {
+        "assistant": (content: ContentObject) => new ContextMessageModelOutput().with({content}),
+        "user": (content: ContentObject) => new ContextMessageUser().with({content}),
+        "system": (content: ContentObject) => new ContextMessageInstruct().with({content}),
+      }[role](msg)
+      this.appendMessage(m)
     })
 
     this.event.on("reset", () => {

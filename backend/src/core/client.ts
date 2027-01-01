@@ -50,9 +50,10 @@ export class Client {
           isError: false, data: await bus.handlers[msg.name](...msg.args)
         })
       } catch (e) {
+        console.log(e)
         this.sendMessage({
           type: "result", id,
-          isError: true, error: String(e)
+          isError: true, error: String(e) + "\n\nStack: \n" + (e as any)?.stack
         })
       }
       return

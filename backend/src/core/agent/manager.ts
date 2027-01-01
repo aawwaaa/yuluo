@@ -73,7 +73,7 @@ export class AgentManager {
 
   sync(nosave = false) {
     this.client.push({
-      actives: Array.from(this.actives.values())
+      actives: Array.from(this.actives.values()).map(a => this.client.path.concat([a]))
     })
     if (!nosave)
       this.saveModule()

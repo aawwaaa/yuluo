@@ -1,5 +1,5 @@
 import type { ClientBusIAgentManager, ClientBusIInstanceManager } from "protocol";
-import { useRef, type FC, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type FC, type SubmitEvent } from "react";
 import { Instance } from "./comps/Instance";
 
 import "./App.css"
@@ -26,6 +26,15 @@ export const App: FC<{}> = ({}) => {
     }[path[0]] ?? "???"
     openRef(type, path)
   }
+
+  const opened = useRef(false)
+
+
+  useEffect(() => {
+    if (opened.current) return
+    openRef("agent", ["agent", "test"])
+    opened.current = true
+  }, [opened])
   
   return <div id="app">
     <WindowManager>
@@ -33,8 +42,8 @@ export const App: FC<{}> = ({}) => {
         <h3>Agents</h3>
         <h4>actives</h4>
         <ul>
-          {actives.map(a => <li key={a}>
-            <a onClick={() => openRef("agent", ["agent", a])}>{a}</a>
+          {actives.map(a => <li key={a.toString()}>
+            <a onClick={() => openRef("agent", a)}>{a}</a>
           </li>)}
         </ul>
         <h3>Inst</h3>

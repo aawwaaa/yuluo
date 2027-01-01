@@ -1,4 +1,4 @@
-import { ContentObject, ContextMessageObject } from "./message.ts";
+import type { ContentObject, ContextMessageObject } from "./message.ts";
 
 export type ClientMessage =
   | { type: "result", id: string, isError: true, error: any }
@@ -39,7 +39,7 @@ export interface ClientBusI<Data = any, Events extends EventsList = {}, ServerMe
 }
 
 export type ClientBusIAgentManager = ClientBusI<{
-  actives: string[]
+  actives: ClientBusRef<ClientBusIAgent>[]
 }>
 
 export type InstanceStatusData = { type: string, message: string, meta: any } | null
@@ -80,5 +80,5 @@ export type ClientBusIAgent = ClientBusI<{
   "debug.next": () => Promise<void>,
   "debug.resume": () => Promise<void>,
   "debug.reset": () => Promise<void>,
-  "debug.appendMessage": (msg: any) => Promise<void>,
+  "debug.appendMessage": (role: "user" | "assistant" | "system", content: ContentObject) => Promise<void>,
 }, {}>

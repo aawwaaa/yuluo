@@ -80,8 +80,10 @@ export class ASMSOptimize extends AgentSessionModule<Persist> implements Message
   parseProviderMessage(msgs: ProviderMessage[], reason: FinishReason): [ContextMessage[], FinishReason] {
     const [m, r] = DefaultMessageMiddleware.prototype.parseProviderMessage.call(this, msgs, reason)
     const c = this.moduleConfig
-    if (reason == "stop" && c.stop) m.find(a => a instanceof ContextMessageModelOutput)!
-      .content = contentObject(c.stop)
+    if (reason == "stop" && c.stop) m.find(a => a instanceof ContextMessageModelOutput)!.with({
+      content: contentObject(c.stop),
+      valid: false
+    })
     this.toolsRequired = false
     return [m, r]
   }

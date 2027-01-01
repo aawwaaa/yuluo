@@ -1,32 +1,11 @@
 import type { ClientBusIAgent } from "protocol";
 import React, { useEffect, useRef, useState, type FC } from "react";
 import { useClientBus } from "../client";
+import { AgentSessionMessage } from "./AgentSession_messages";
 
 import "./AgentSession.css"
 
-const agentMessage = (data: any) => data.role == "user" || data.role == "system"
-  ? <>
-      <div className="role tag tag-primary">{data.role}</div>
-      <div className="content">{data.content}</div>
-    </>
-  : data.role == "tool"
-  ? <>
-      <div className="role tag tag-success">{data.role}</div>
-      <div className="tool-call-id font-mono text-muted">{data.tool_call_id}</div>
-      <code className="content">{data.content}</code>
-    </>
-  : <>
-      <div className="role tag tag-warning">{data.role}</div>
-      {data.reasoning_content? <div className="reasoning-content">{data.reasoning_content}</div>: null}
-      <div className="content">{data.content}</div>
-      {data.tool_calls && data.tool_calls.map((a: any, i: number) =>
-        <div className="tool-call" key={i}>
-          <div className="tool-call-id font-mono text-muted">{a.id}</div>
-          <div className="tool-call-name font-mono code-function">{a.function.name}</div>
-          <code className="tool-call-arguments">{a.function.arguments}</code>
-        </div>
-      )}
-    </>
+type AppendRole = "user" | "assistant" | "system"
 
 export const AgentSession: FC<{
   path: string[]
@@ -59,10 +38,11 @@ export const AgentSession: FC<{
   }, [tokens])
 
   const [value, setValue] = useState("")
+  const [role, setRole] = useState<AppendRole>("user")
 
   const append = () => {
     if (!value.trim()) return
-    bus?.invoke("debug.appendMessage", {role: "user", content: value})
+    bus?.invoke("debug.appendMessage", role, { type: "text", content: value })
     setValue("")
   }
 
@@ -76,7 +56,7 @@ export const AgentSession: FC<{
     <section className="panel panel-session">
       <div className="code-header"><span className="code-language">session</span></div>
       <div className="session" ref={sessionRef}>
-        {context?.map((a, i) => <div className={"message type-" + a.data.role} key={i}>{agentMessage(a.data)}</div>)}
+        {context?.map((a, i) => <AgentSessionMessage key={i} msg={a} />)}
       </div>
     </section>
 
@@ -95,6 +75,11 @@ export const AgentSession: FC<{
       append()
     }}>
       <input value={value} onChange={e => setValue(e.target.value)} type="text" placeholder="message to agent..." />
+      <select value={role} onChange={e => setRole(e.target.value as AppendRole)} aria-label="message role">
+        <option value="user">user</option>
+        <option value="assistant">assistant</option>
+        <option value="system">system</option>
+      </select>
       <div className="btn-group">
         <button className="btn btn-sm btn-primary" type="submit">add</button>
         <button className="btn btn-sm btn-secondary" type="button" onClick={() => bus?.invoke("debug.next")}>next</button>

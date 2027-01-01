@@ -1,0 +1,50 @@
+/* ContentObject 内容渲染 */
+
+.content-array {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.content-external {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  padding: var(--space-2);
+  border: 1px dashed var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.content-external-image {
+  max-inline-size: 100%;
+  max-block-size: 320px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.content-external-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-inline-size: 0;
+}
+
+.content-external-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.content-external-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.content-external-res,
+.content-external-ref {
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}

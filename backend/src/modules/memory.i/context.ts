@@ -15,7 +15,7 @@ export function extractContext(inst: Instance) {
   for (const message of inst.agent.since(user)) {
     if (!(message instanceof ContextMessageOutput)) continue
     if (message instanceof ContextMessageModelOutput)
-      if (inst.agent.stop == null) output.push(contentObjectStringForm(message.content))
+      if (message.valid) output.push(contentObjectStringForm(message.content))
     if (message instanceof ContextMessageToolCall)
       try {
         const strs = []
