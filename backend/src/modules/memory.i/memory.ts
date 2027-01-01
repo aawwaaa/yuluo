@@ -134,7 +134,7 @@ export class IMMemory extends InstanceModule {
       const virtual = []
       if ([""].includes(path.trim())) virtual.push("persist");
       if (["persist"].includes(path.trim())) return ["$persist.md"]
-      return virtual.concat(this.data.list(path).filter(a => a != "_module.json" && a != "_database"))
+      return virtual.concat(this.data.list(path).filter(a => a != "_module.json" && a != "_database" && a != "persist.md"))
     })
     this.client.handle("get", async (cp: string) => {
       if (cp == "persist/$persist") return {

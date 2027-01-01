@@ -35,11 +35,14 @@ function instConf(inst: Instance) {
       alpha: 4.1,
 
       recallGate: 10,
+      maxActives: 5
     })
   inst.primary(IMMemory)
     .promptMemory.default({
       value: loadPrompt("inst/" + id + "/default/memory")
     })
+  inst.primary(IMMemory)
+    .promptCompact.default({})
 
   inst.agent.primary(ASMSOptimize).config({
     stop: "~~fin",
