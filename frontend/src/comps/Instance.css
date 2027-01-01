@@ -92,11 +92,14 @@
   }
 
   & > .input {
-    display: flex;
-    flex-direction: row;
     flex: none;
 
-    & button {
+    /* Instance：输入框与发送按钮贴合（重构前的布局） */
+    & > .multimodal-input-row {
+      gap: 0;
+    }
+
+    & .btn-group > button {
       width: 60px;
     }
   }

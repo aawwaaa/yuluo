@@ -59,7 +59,7 @@ export type ClientBusIInstance = ClientBusI<{
 }, {
   message: [message: InstanceMessage]
 }, {
-  message: (msg: string) => Promise<void>
+  message: (msg: ContentObject) => Promise<void>
 }>
 
 export type ClientBusIInstanceManager = ClientBusI<{

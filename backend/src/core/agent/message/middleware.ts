@@ -126,14 +126,10 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
   }
 
   static wrapWithSystemReminder(content: ContentObject): ContentObject {
-    return {
-      type: "array",
-      content: [
-        contentObject("<system-reminder>"),
-        content,
-        contentObject("</system-reminder>")
-      ]
-    }
+    return contentObject("<system-reminder>\n",
+      content,
+      "\n</system-reminder>"
+    )
   }
 
   static toContentPart(content: ContentObject, resResolver: ResResolver): ContentPart[] | string {

@@ -227,20 +227,6 @@
   /* ---- 控制区 ---- */
   & .controls {
     grid-area: controls;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: var(--space-3);
-
-    & select {
-      width: auto;
-    }
-    & .btn-group {
-      flex: 0 0 auto;
-    }
-    & button {
-      white-space: nowrap;
-    }
   }
 }
 
@@ -253,9 +239,5 @@
       "session"
       "stream"
       "controls";
-
-    & .controls {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
 }

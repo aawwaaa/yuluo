@@ -1,3 +1,4 @@
+import { ContentObject } from "protocol"
 import { contentObject, ContextMessage, ContextMessageModuleInput, ContextMessageUser } from "./agent/message/message"
 
 export interface TriggerDispatch {
@@ -6,13 +7,13 @@ export interface TriggerDispatch {
 }
 
 export class UserMessageTriggerDispatch implements TriggerDispatch {
-  constructor(protected message: string) {}
+  constructor(protected message: ContentObject) {}
 
   messages(): ContextMessage[] {
     return [new ContextMessageUser().with({
-      content: contentObject(`<user>
-${this.message}
-</user>`)
+      content: contentObject("<user>\n",
+        this.message,
+        "\n</user>")
     })]
   }
   nextRequired(): boolean {

@@ -1,13 +1,17 @@
 import type { ContentObject, ContentObjectFile, ContentObjectImage } from "protocol";
 import type { FC } from "react";
+import { resUrl } from "../util/res";
 
 import "./Content.css"
 
 /** 渲染 external 类型的图片/文件内容。 */
 const ExternalContent: FC<{ content: ContentObjectImage | ContentObjectFile }> = ({ content }) => {
+  const imageSrc = content.subtype === "image"
+    ? content.res ? resUrl(content.res) : content.icon
+    : null
   return <div className={"content-external content-external-" + content.subtype}>
-    {content.subtype === "image" && content.res
-      ? <img className="content-external-image" src={content.icon!} alt={content.name} />
+    {content.subtype === "image" && imageSrc
+      ? <img className="content-external-image" src={imageSrc} alt={content.name} />
       : <span className="content-external-icon tag tag-outline">{content.subtype}</span>}
     <div className="content-external-meta">
       <span className="content-external-name">{content.name}</span>

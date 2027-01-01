@@ -258,8 +258,8 @@ export function contentObjectStringForm(co: ContentObject | string) {
     }
   }).join("\n")
 }
-export function contentObject(...inputs: string[]): ContentObject {
+export function contentObject(...inputs: (string | ContentObject)[]): ContentObject {
   if (inputs.length == 0) return {type: "empty"}
-  if (inputs.length == 1) return {type: "text", content: inputs[0]}
-  return {type: "array", content: inputs.map(a => ({type: "text", content: a}))}
+  if (inputs.length == 1) return typeof(inputs[0]) == "object"? inputs[0]: {type: "text", content: inputs[0]}
+  return {type: "array", content: inputs.map(a => (typeof(a) == "object"? a: {type: "text", content: a}))}
 }

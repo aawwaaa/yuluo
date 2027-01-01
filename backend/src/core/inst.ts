@@ -46,7 +46,7 @@ export class Instance {
       if (!this.agentInited) await this.agent.reset()
       this.agent.dispatch(new UserMessageTriggerDispatch(msg))
       this.event.emit("message", {
-        role: "user", content: contentObject(msg)
+        role: "user", content: msg
       })
     })
 

@@ -2,6 +2,7 @@ import type { ClientBusIAgent } from "protocol";
 import React, { useEffect, useRef, useState, type FC } from "react";
 import { useClientBus } from "../client";
 import { AgentSessionMessage } from "./AgentSession_messages";
+import { MultimodalInput } from "./MultimodalInput";
 
 import "./AgentSession.css"
 
@@ -37,14 +38,7 @@ export const AgentSession: FC<{
     if (streamRef.current) streamRef.current.scrollTop = streamRef.current.scrollHeight
   }, [tokens])
 
-  const [value, setValue] = useState("")
   const [role, setRole] = useState<AppendRole>("user")
-
-  const append = () => {
-    if (!value.trim()) return
-    bus?.invoke("debug.appendMessage", role, { type: "text", content: value })
-    setValue("")
-  }
 
   return <div className={"agent-session state-" + state}>
     <div className="bar">
@@ -70,22 +64,20 @@ export const AgentSession: FC<{
       </code>
     </section>
 
-    <form className="controls" onSubmit={e => {
-      e.preventDefault()
-      append()
-    }}>
-      <input value={value} onChange={e => setValue(e.target.value)} type="text" placeholder="message to agent..." />
-      <select value={role} onChange={e => setRole(e.target.value as AppendRole)} aria-label="message role">
+    <MultimodalInput
+      className="controls"
+      placeholder="message to agent..."
+      controls={<select value={role} onChange={e => setRole(e.target.value as AppendRole)} aria-label="message role">
         <option value="user">user</option>
         <option value="assistant">assistant</option>
         <option value="system">system</option>
-      </select>
-      <div className="btn-group">
-        <button className="btn btn-sm btn-primary" type="submit">add</button>
+      </select>}
+      actions={<>
         <button className="btn btn-sm btn-secondary" type="button" onClick={() => bus?.invoke("debug.next")}>next</button>
         <button className="btn btn-sm btn-ghost" type="button" onClick={() => bus?.invoke("debug.resume")}>resume</button>
         <button className="btn btn-sm btn-danger" type="button" onClick={() => bus?.invoke("debug.reset")}>reset</button>
-      </div>
-    </form>
+      </>}
+      onSubmit={content => bus?.invoke("debug.appendMessage", role, content)}
+    />
   </div>
 }

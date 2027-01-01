@@ -1,0 +1,82 @@
+/* 多模态输入区：文本输入 + 拖入的文件/图像附件 */
+
+.multimodal-input {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+
+  & .multimodal-input-row {
+    display: flex;
+    /* 输入框、下拉框和按钮组等高，避免按钮比输入框矮导致上下不齐 */
+    align-items: stretch;
+    gap: var(--space-2);
+    min-inline-size: 0;
+
+    & > input[type="text"] {
+      flex: 1 1 auto;
+      min-inline-size: 0;
+    }
+    & select {
+      flex: 0 0 auto;
+      width: auto;
+    }
+    & > .btn-group {
+      flex: 0 0 auto;
+
+      & > button {
+        block-size: auto;
+      }
+    }
+  }
+
+  & .attachments {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-inline-size: 0;
+
+    & .attachment {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) max-content;
+      align-items: start;
+      gap: var(--space-2);
+      min-inline-size: 0;
+    }
+    & .uploading {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+    }
+  }
+
+  & .drop-hint {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-3);
+    border: 1px dashed var(--color-primary);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-primary-50);
+    color: var(--color-primary-light);
+    font-size: var(--text-sm);
+  }
+
+  &.dragging input[type="text"] {
+    border-color: var(--color-primary);
+  }
+
+  & .btn-group button {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 768px) {
+  .multimodal-input .multimodal-input-row {
+    flex-wrap: wrap;
+
+    & > input[type="text"] {
+      flex-basis: 100%;
+    }
+  }
+}

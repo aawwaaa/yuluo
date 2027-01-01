@@ -8,6 +8,7 @@ import { getWindowManager } from "../view"
 import type { InstanceModuleClientHandle } from "../core/module"
 import { IMUnknown } from "../modules/unknown"
 import { ContentObjectView } from "./Content"
+import { MultimodalInput } from "./MultimodalInput"
 
 export type { InstanceStatusData } from "protocol"
 
@@ -58,7 +59,6 @@ export const Instance: FC<{
     statusData: null
   })
 
-  const [value, setValue] = useState("")
   const conversationsRef = useRef<HTMLDivElement>(null)
 
   const [conversations, setConversations] = useState<ConversationLine[]>([])
@@ -127,13 +127,11 @@ export const Instance: FC<{
         return <T key={id} id={id} path={path} ref={getRef(id)} />
       })}
     </div>
-    <form onSubmit={e => {
-      bus?.invoke("message", value)
-      setValue("")
-      e.preventDefault()
-    }} className="input">
-      <input value={value} onChange={e => setValue(e.target.value)} type="text" placeholder="Type message here..." />
-      <button type="submit">发送</button>
-    </form>
+    <MultimodalInput
+      className="input"
+      placeholder="Type message here..."
+      submitLabel="发送"
+      onSubmit={content => bus?.invoke("message", content)}
+    />
   </div>
 }

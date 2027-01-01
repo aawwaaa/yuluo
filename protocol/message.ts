@@ -32,6 +32,14 @@ export interface ContentObjectFile extends ContentObjectExternal {
   res: string | null
 }
 
+/*
+For example, to send a image or file:
+1. res = upload the resource by @api/res.TLDR.md
+2. obj = {type: "external", subtype: "image", icon: res.path, name, tags: [], res: res.path, ref: null}
+  or obj = {type: "external", subtype: "file", icon: null, name, tags: [], res: res.path, ref: null}
+3. Use the obj.
+*/
+
 export interface ContentObjectArray {
   type: "array",
 
