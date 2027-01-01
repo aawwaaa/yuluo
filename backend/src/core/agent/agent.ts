@@ -26,7 +26,9 @@ export type AgentSessionBaseEvent = {
   token: [token: StreamToken],
   dispatch: [source: TriggerDispatch, res: { messages: ContextMessage[], prevent: boolean }],
   appendMessage: [message: ContextMessage],
-  providerMessage: [message: ContextMessage[]]
+  providerMessage: [message: ContextMessage[]],
+
+  beforeCompletion: [], // before every completions, check if there's something to be proxied
 
   remove: [],
 
@@ -224,6 +226,8 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
         continue
       }
       if (this.state == "idle") return
+
+      await this.event.emit("beforeCompletion")
 
       // provider
       const [controller, completion] = this.provider.completion(this)
