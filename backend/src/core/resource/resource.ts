@@ -40,6 +40,7 @@ export type DayIndexFile = {
   day: string                     // YYYY-MM-DD，本地日期
   items: Record<string, ResourceId[]> // sha256 -> id 列表
 }
+export type ResResolver = (res: string, type: "image" | "file") => any
 
 export class ResourcePathError extends Error {
   constructor(message = "Invalid resource path") {
@@ -129,6 +130,10 @@ export class ResourceStore {
     mkdirSyncAll(this.indexRoot)
     mkdirSyncAll(this.tempRoot)
     clearDirSync(this.tempRoot)
+  }
+
+  resolver: ResResolver = (res, _type) => {
+    return this.readBase64(res)
   }
 
   // 校验 id 并返回资源绝对路径；非法返回 null，不检查文件是否存在。

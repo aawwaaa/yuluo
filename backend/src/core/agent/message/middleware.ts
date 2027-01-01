@@ -1,6 +1,7 @@
 import { ContentObject } from "protocol";
 import { AssistantMessage, ContentPart, FinishReason, ProviderMessage, ProviderProps } from "../../provider";
 import { contentObjectStringForm, contentObject, ContextMessage, ContextMessageInstruct, ContextMessageModelOutput, ContextMessageModuleInput, ContextMessageToolCall, ContextMessageUser, flattenContentObject } from "./message";
+import { ResResolver } from "../../resource/resource";
 
 export interface MessageMiddleware {
   toProviderMessage(context: ContextMessage[], props: ProviderProps): [ProviderMessage[], ProviderProps]
@@ -8,6 +9,8 @@ export interface MessageMiddleware {
 }
 
 export class DefaultMessageMiddleware implements MessageMiddleware {
+  constructor(public resResolver: ResResolver) {}
+
   toProviderMessage(context: ContextMessage[], props: ProviderProps): [ProviderMessage[], ProviderProps] {
     const out: ProviderMessage[] = []
     let lastAssistant: AssistantMessage | null = null
@@ -21,13 +24,14 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
         role: "user",
         name: msg.rolename,
         content: DefaultMessageMiddleware.toContentPart(
-          DefaultMessageMiddleware.wrapWithSystemReminder(msg.content)
+          DefaultMessageMiddleware.wrapWithSystemReminder(msg.content),
+          this.resResolver
         )
       }))
       else if (msg instanceof ContextMessageUser) out.push(DefaultMessageMiddleware.shape(msg, {
         role: "user",
         name: msg.rolename,
-        content: DefaultMessageMiddleware.toContentPart(msg.content)
+        content: DefaultMessageMiddleware.toContentPart(msg.content, this.resResolver)
       }))
       else if (msg instanceof ContextMessageModelOutput) {
         out.push(lastAssistant = DefaultMessageMiddleware.shape(msg, {
@@ -55,7 +59,7 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
           out.push({
             role: "tool",
             tool_call_id: msg.id,
-            content: DefaultMessageMiddleware.toContentPart(msg.content)
+            content: DefaultMessageMiddleware.toContentPart(msg.content, this.resResolver)
           })
         }
       }
@@ -132,26 +136,30 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
     }
   }
 
-  static toContentPart(content: ContentObject): ContentPart[] | string {
+  static toContentPart(content: ContentObject, resResolver: ResResolver): ContentPart[] | string {
     if (content.type == "text") return content.content
     if (content.type == "array") {
       return flattenContentObject(content).map(a => {
-        const part = DefaultMessageMiddleware.toContentPart(a)
+        const part = DefaultMessageMiddleware.toContentPart(a, resResolver)
         return Array.isArray(part) ? part : [{ type: "text", text: part } as ContentPart]
       }).flat()
     }
     if (content.type == "external") {
       if (content.subtype == "file") {
-        return [{
+        return [(content.res? {
+          type: "file",
+          filename: content.name,
+          file_data: resResolver(content.res, "file")
+        }: {
           type: "file",
           filename: content.name,
           file_id: content.ref
-        } as ContentPart]
+        }) as ContentPart]
       }
       if (content.subtype == "image") {
         return [{
           type: "image_url",
-          image_url: { url: content.res }
+          image_url: { url: content.res? resResolver(content.res, "image"): content.ref }
         } as ContentPart]
       }
     }
@@ -170,17 +178,20 @@ export class DefaultMessageMiddleware implements MessageMiddleware {
           type: "external",
           subtype: "file",
           name: a.filename ?? "<unknown>",
-          res: null,
+          icon: null,
           desc: null,
           tags: [],
-          ref: (a as any).file_id ?? "<unknown>"
+          ref: (a as any).file_id ?? "<unknown>",
+          res: null
         }: a.type == "image_url"? {
           type: "external",
           subtype: "image",
-          res: a.image_url.url,
+          icon: a.image_url.url,
           name: "",
           desc: null,
-          tags: []
+          tags: [],
+          ref: a.image_url.url,
+          res: null
         }: {
           type: "empty"
         } as ContentObject)

@@ -4,6 +4,7 @@ import { DefaultMessageMiddleware, MessageMiddleware } from "../../core/agent/me
 import { ServerApp } from "../../core/app";
 import { AgentSessionModule } from "../../core/module";
 import { ProviderMessage, FinishReason, ProviderProps } from "../../core/provider";
+import { ResResolver } from "../../core/resource/resource";
 import { TriggerDispatch } from "../../core/trigger";
 
 type Config = {
@@ -25,10 +26,12 @@ export class ASMSOptimize extends AgentSessionModule<Persist> implements Message
   }
 
   toolsRequired: boolean = false
+  resolver: ResResolver // dep: DefaultMessageMiddleware
 
   constructor(s: AgentSession, id: string) {
     super(s, id)
     this._offs = []
+    this.resolver = s.manager.app.res.resolver
     this.session.event.on("dispatch", (src, _res) => {
       if (this.moduleConfig.tools?.find(a => src instanceof a))
         this.toolsRequired = true

@@ -27,7 +27,7 @@ pub enum ResolvedPart {
         name: String,
         desc: Option<String>,
         tags: Vec<String>,
-        res: Option<String>,
+        resource: Option<String>,
         reference: Option<String>,
         image: Option<ResolvedImage>,
     },
@@ -57,6 +57,11 @@ pub fn http_base_from_url(url: &str) -> Option<String> {
         return None;
     }
     Some(format!("{scheme}://{authority}"))
+}
+
+pub fn http_resource_base_from_url(url: &str) -> Option<String> {
+    let url = http_base_from_url(url);
+    url.map(|url| format!("{url}/api/res"))
 }
 
 /// 把 external 的 `res` 解析成浏览器可直接打开的 URL。
@@ -96,16 +101,17 @@ pub async fn resolve_content(
             }
             ContentObject::External {
                 subtype,
-                res,
+                icon,
                 name,
                 desc,
                 tags,
                 reference,
+                resource,
                 ..
             } => {
-                let res = res.as_deref().filter(|res| !res.is_empty());
+                let icon = icon.as_deref().filter(|icon| !icon.is_empty());
                 let image = if subtype == "image" {
-                    match res {
+                    match icon {
                         Some(res) => load_image(res, base_url).await,
                         None => None,
                     }
@@ -117,7 +123,7 @@ pub async fn resolve_content(
                     name: name.clone(),
                     desc: desc.clone(),
                     tags: tags.clone(),
-                    res: res.map(str::to_string),
+                    resource: resource.clone(),
                     reference: reference.clone(),
                     image,
                 });

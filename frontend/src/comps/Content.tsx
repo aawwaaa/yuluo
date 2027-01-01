@@ -7,7 +7,7 @@ import "./Content.css"
 const ExternalContent: FC<{ content: ContentObjectImage | ContentObjectFile }> = ({ content }) => {
   return <div className={"content-external content-external-" + content.subtype}>
     {content.subtype === "image" && content.res
-      ? <img className="content-external-image" src={content.res} alt={content.name} />
+      ? <img className="content-external-image" src={content.icon!} alt={content.name} />
       : <span className="content-external-icon tag tag-outline">{content.subtype}</span>}
     <div className="content-external-meta">
       <span className="content-external-name">{content.name}</span>
@@ -17,7 +17,7 @@ const ExternalContent: FC<{ content: ContentObjectImage | ContentObjectFile }> =
       </span> : null}
     </div>
     {content.res ? <code className="content-external-res text-muted">{content.res}</code> : null}
-    {content.subtype === "file" ? <code className="content-external-ref text-muted">{content.ref}</code> : null}
+    {content.ref ? <code className="content-external-ref text-muted">{content.ref}</code> : null}
   </div>
 }
 

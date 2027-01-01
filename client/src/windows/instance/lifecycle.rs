@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString, Timer, VecModel};
 
-use crate::client::content::{ResolvedMessage, http_base_from_url, resolve_content};
+use crate::client::content::{ResolvedMessage, http_resource_base_from_url, resolve_content};
 use crate::client::ClientHandle;
 use crate::client::protocol::{InstanceData, InstanceMessage, path_key};
 use crate::config::{Config, WindowState};
@@ -34,7 +34,7 @@ impl InstanceView {
 
         // message 事件先进入这个队列，由 tokio 任务按顺序解析 ContentObject 并加载图片，
         // 再通过 UI event channel 交给主线程。
-        let resource_base = http_base_from_url(&config.connection.url);
+        let resource_base = http_resource_base_from_url(&config.connection.url);
         let (incoming_tx, mut incoming_rx) =
             tokio::sync::mpsc::unbounded_channel::<InstanceMessage>();
         {

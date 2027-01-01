@@ -50,6 +50,7 @@ def image_content(name: str, res: str, tags: list[str]) -> dict:
     return {
         "type": "external",
         "subtype": "image",
+        "icon": res,
         "res": res,
         "name": name,
         "desc": None,
@@ -62,6 +63,7 @@ def file_content(name: str, res: str, ref: str, desc: str, tags: list[str]) -> d
     return {
         "type": "external",
         "subtype": "file",
+        "icon": res,
         "res": res,
         "name": name,
         "desc": desc,
@@ -192,8 +194,8 @@ def serve_http(conn: socket.socket, request: bytes) -> None:
     method, target = parts[0].upper(), parts[1]
     path = target.split("?", 1)[0].split("#", 1)[0]
     name = path.lstrip("/")
-    if name.startswith("res/"):
-        name = name[4:]
+    if name.startswith("api/res/"):
+        name = name[8:]
     file_path = (RESOURCE_DIR / name).resolve()
 
     if method not in {"GET", "HEAD"}:

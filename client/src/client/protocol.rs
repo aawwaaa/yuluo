@@ -121,7 +121,7 @@ pub enum ContentObject {
     External {
         subtype: String,
         #[serde(default)]
-        res: Option<String>,
+        icon: Option<String>,
         #[serde(default)]
         name: String,
         #[serde(default)]
@@ -132,6 +132,8 @@ pub enum ContentObject {
         meta: Option<Value>,
         #[serde(default, rename = "ref")]
         reference: Option<String>,
+        #[serde(default, rename = "res")]
+        resource: Option<String>,
     },
     Array {
         content: Vec<ContentObject>,

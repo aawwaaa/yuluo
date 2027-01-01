@@ -8,7 +8,7 @@ export interface ContentObjectExternal {
   type: "external"
   subtype: string
 
-  res: string | null // uri, example: `/rel/path/to/image.png`, display as icon if provided
+  icon: string | null // uri, example: `/rel/path/to/image.png`, display as icon if provided
   name: string
   desc: string | null
   tags: string[]
@@ -19,12 +19,17 @@ export interface ContentObjectExternal {
 export interface ContentObjectImage extends ContentObjectExternal {
   subtype: "image"
   desc: null
+  ref: string | null // if null, use res instead
+  res: string | null
   // display as image
 }
+// ref means reference by provider
+// res means ResourceStore
 
 export interface ContentObjectFile extends ContentObjectExternal {
   subtype: "file"
-  ref: string
+  ref: string | null // if null, use res instead
+  res: string | null
 }
 
 export interface ContentObjectArray {
@@ -103,3 +108,7 @@ export interface ContextMessageObjectToolCall extends ContextMessageObjectOutput
   
   // result is content, "wait" | "run": ContentObjectEmpty, "finish": ContentObject
 }
+
+/*
+
+*/

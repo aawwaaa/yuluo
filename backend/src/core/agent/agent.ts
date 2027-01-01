@@ -39,10 +39,11 @@ export type AgentState = "idle" | "run" | "tool_call"
 export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePersist, Meta extends {} = {}, Event extends AgentSessionBaseEvent = AgentSessionBaseEvent> {
   // #region interface
   id: string
-  constructor(protected manager: AgentManager, id: string) {
+  constructor(public manager: AgentManager, id: string) {
     this.id = id
     this.client = manager.client.child<ClientBusIAgent>(id)
     manager.cache.set(id, new WeakRef(this))
+    this.middlewares.push(new DefaultMessageMiddleware(manager.app.res.resolver))
     this.registerEvents()
   }
   // interface
@@ -54,7 +55,7 @@ export class AgentSession<D extends AgentSessionBasePersist = AgentSessionBasePe
   tokenCache: StreamToken[] = []
   provider!: ServiceProvider
   props!: ProviderProps
-  middlewares: MessageMiddleware[] = [new DefaultMessageMiddleware()];
+  middlewares: MessageMiddleware[] = [];
   get activeMiddleware() {return this.middlewares[this.middlewares.length - 1] }
 
   // tools

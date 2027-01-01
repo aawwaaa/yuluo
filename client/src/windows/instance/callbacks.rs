@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, SharedString, TimerMode};
 
-use crate::client::content::{http_base_from_url, resolve_resource_url};
+use crate::client::content::{http_resource_base_from_url, resolve_resource_url};
 
 use super::{InstanceView, pet};
 
@@ -81,7 +81,7 @@ impl InstanceView {
         if res.is_empty() {
             return;
         }
-        let base = http_base_from_url(&self.config.connection.url);
+        let base = http_resource_base_from_url(&self.config.connection.url);
         let url = resolve_resource_url(res, base.as_deref());
         if let Err(err) = open_in_browser(&url) {
             eprintln!("用浏览器打开外部资源失败（{url}）：{err}");

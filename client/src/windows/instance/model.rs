@@ -45,7 +45,7 @@ fn make_part(part: &ResolvedPart) -> ContentPart {
             name,
             desc,
             tags,
-            res,
+            resource,
             reference,
             image,
         } => {
@@ -68,7 +68,7 @@ fn make_part(part: &ResolvedPart) -> ContentPart {
                         .map(|tag| SharedString::from(tag.as_str()))
                         .collect::<Vec<_>>(),
                 )),
-                res: res.clone().unwrap_or_default().into(),
+                resource: resource.clone().unwrap_or_default().into(),
                 reference: reference.clone().unwrap_or_default().into(),
                 picture: image.unwrap_or_default(),
                 has_image,
